@@ -356,15 +356,26 @@ const Reading = {
     return msg;
   },
 
+  // Pagine lette oggi (per le abitudini «Leggo almeno N pagine»): la differenza con la pagina di prima
+  pagePatch(r, page) {
+    const delta = Math.round(page) - (Number(r.current_page) || 0);
+    if (!delta) return {};
+    const log = { ...(r.page_log || {}) }, t = U.today(), old = U.addDays(t, -60);
+    log[t] = Math.max(0, (Number(log[t]) || 0) + delta);
+    if (!log[t]) delete log[t];
+    for (const k of Object.keys(log)) if (k < old) delete log[k];
+    return { page_log: log };
+  },
+
   setPage(id, page) {
     const r = Store.d.reading_items.find((x) => x.id === id);
     if (!r) return;
     const max = r.pages || 100000;
     page = U.clamp(Math.round(page), 0, max);
     if (r.pages && page >= r.pages) {
-      Store.update("reading_items", id, { current_page: r.pages, status: "done", done_at: new Date().toISOString() });
+      Store.update("reading_items", id, { current_page: r.pages, status: "done", done_at: new Date().toISOString(), ...this.pagePatch(r, r.pages) });
       U.toast(this.finishedMsg(r));
-    } else Store.update("reading_items", id, { current_page: page, status: page > 0 && r.status === "todo" ? "reading" : r.status });
+    } else Store.update("reading_items", id, { current_page: page, status: page > 0 && r.status === "todo" ? "reading" : r.status, ...this.pagePatch(r, page) });
   },
 
   openPage(id) {
@@ -466,7 +477,10 @@ Actions["read-status"] = (el) => {
   const v = el.dataset.value, r = Store.d.reading_items.find((x) => x.id === el.dataset.id);
   if (!r) return;
   const patch = { status: v, done_at: v === "done" ? new Date().toISOString() : null };
-  if (r.kind === "book" && r.pages) { if (v === "done") patch.current_page = r.pages; if (v === "todo") patch.current_page = 0; }
+  if (r.kind === "book" && r.pages) {
+    if (v === "done") Object.assign(patch, { current_page: r.pages }, Reading.pagePatch(r, r.pages));
+    if (v === "todo") patch.current_page = 0;   // rimettere in coda non toglie le pagine già lette oggi
+  }
   Store.update("reading_items", r.id, patch);
   if (v === "done" && r.kind === "book") U.toast(Reading.finishedMsg(r));
 };

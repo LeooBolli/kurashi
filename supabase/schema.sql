@@ -433,3 +433,9 @@ alter table milestones add column if not exists reviewed boolean not null defaul
 alter table milestones add column if not exists reviewed_at timestamptz;
 alter table milestones add column if not exists exam_folder text;
 alter table milestones add column if not exists exam_lesson_min int;
+
+-- Abitudini automatiche (2026-12): auto = { src, n?, kind?, since } — l'abitudine si completa da sola
+-- quando vale la condizione (pasti, pagine lette, lezioni seguite, focus, allenamento, peso, umore, sonno).
+-- page_log = pagine lette per giorno su ogni libro ({ "2026-12-17": 24 }), per «Leggo almeno N pagine».
+alter table habits add column if not exists auto jsonb;
+alter table reading_items add column if not exists page_log jsonb not null default '{}'::jsonb;

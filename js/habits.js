@@ -135,7 +135,8 @@ const Habits = {
     const v = Calc.value(h, today);
     return `
       <div class="detail" data-habit="${U.esc(h.id)}">
-        <div class="chips-row">${UI.areaChip(h.area)}<span class="chip">${this.targetText(h)}</span>${goal ? `<span class="chip">${Icon.svg("goal", 14)} ${U.esc(goal.title)}</span>` : ""}</div>
+        <div class="chips-row">${UI.areaChip(h.area)}<span class="chip">${this.targetText(h)}</span>${goal ? `<span class="chip">${Icon.svg("goal", 14)} ${U.esc(goal.title)}</span>` : ""}${AutoHabits.of(h) ? `<span class="chip">${Icon.svg("bolt", 14)} Automatica</span>` : ""}</div>
+        ${AutoHabits.of(h) ? `<p class="muted small auto-desc">${U.esc(AutoHabits.describe(h))}${AutoHabits.WITH_N[h.auto.src] ? ` · oggi ${U.num(AutoHabits.amount(h.auto, today))} su ${AutoHabits.n(h.auto)}` : ""}</p>` : ""}
         <div class="stats4">
           <div><b>${Calc.streak(h)}</b><span>serie attuale${Calc.carries(h) ? " (volte)" : ""}</span></div>
           <div><b>${Calc.bestStreak(h)}</b><span>record</span></div>
@@ -241,6 +242,7 @@ const Habits = {
         <label>Contribuisce all'obiettivo
           <select name="goal_id"><option value="">Nessuno</option>${goals.map((g) => `<option value="${g.id}" ${((h && h.goal_id) || goalId) === g.id ? "selected" : ""}>${U.esc(g.title)}</option>`).join("")}</select>
         </label>
+        ${this.autoFieldHTML(h)}
         <button class="btn primary wide" type="submit">${h ? "Salva modifiche" : "Crea abitudine"}</button>
       </form>`;
     Sheet.open({
@@ -257,6 +259,16 @@ const Habits = {
         };
         showRep();
         form.elements.wevery.addEventListener("input", showRep);
+        const showAuto = () => {
+          const src = form.elements.auto_src.value, w = AutoHabits.WITH_N[src];
+          form.querySelector(".auto-n").classList.toggle("hidden", !w);
+          form.querySelector(".auto-kind").classList.toggle("hidden", src !== "workout");
+          form.querySelector(".auto-note").classList.toggle("hidden", !src);
+          if (w) { form.querySelector(".auto-unit").textContent = w[1]; if (!form.elements.auto_n.dataset.touched) form.elements.auto_n.value = h && h.auto && h.auto.src === src ? AutoHabits.n(h.auto) : w[0]; }
+        };
+        showAuto();
+        form.elements.auto_src.addEventListener("change", showAuto);
+        form.elements.auto_n.addEventListener("input", () => { form.elements.auto_n.dataset.touched = "1"; });
         UI.wire(form, (name, val) => {
           if (name === "kind") form.querySelector(".qty-only").classList.toggle("hidden", val !== "qty");
           if (name === "rmode" || name === "mmode") showRep();
@@ -300,6 +312,10 @@ const Habits = {
             unit: isQty ? (f.get("unit") || "").trim() : null,
             days: dayList, repeat, goal_id: f.get("goal_id") || null
           };
+          // collegamento automatico: da quando lo imposti (cambiando fonte si riparte da oggi)
+          const src = f.get("auto_src") || "", prev = AutoHabits.of(h);
+          row.auto = src ? { src, ...(AutoHabits.WITH_N[src] ? { n: Math.max(1, Math.round(Number(f.get("auto_n")) || AutoHabits.WITH_N[src][0])) } : {}),
+            ...(src === "workout" && f.get("auto_kind") ? { kind: f.get("auto_kind") } : {}), since: prev && prev.src === src ? prev.since : U.today() } : null;
           if (!row.name) return;
           if (h) Store.update("habits", h.id, row);
           else Store.insert("habits", { ...row, start_date: U.today(), archived: false });
@@ -309,6 +325,16 @@ const Habits = {
       }
     });
   }
+};
+
+Habits.autoFieldHTML = (h) => {
+  const a = AutoHabits.of(h) || {}, src = a.src || "";
+  return `<div class="field auto-field">
+    <label>Si completa da sola quando<select name="auto_src">${AutoHabits.SOURCES.map(([k, l]) => `<option value="${k}" ${k === src ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <label class="auto-n hidden">Quante (<span class="auto-unit"></span>)<input name="auto_n" type="number" min="1" max="1000" inputmode="numeric" value="${a.n || ""}"></label>
+    <label class="auto-kind hidden">Tipo di allenamento<select name="auto_kind"><option value="">Qualsiasi</option>${Body.WORKOUTS.map((k) => `<option ${k === a.kind ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+    <p class="muted small auto-note hidden">Si spunta da sola quando succede e si toglie se poi non vale più. Puoi sempre spuntarla anche a mano. Vale da oggi in avanti.</p>
+  </div>`;
 };
 
 Actions["habit-new"] = () => Habits.openForm();
