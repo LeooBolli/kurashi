@@ -94,3 +94,32 @@ describe("storico dello studio", () => {
     assert.equal(C.studyByDay()[DAY], 65);
   });
 });
+
+describe("lezioni", () => {
+  const lesson = (id, no, o = {}) => S.d.milestones.push({ id, parent_id: "e", is_exam: false, phase: "studio", title: "L" + no, lesson_no: no, position: no, done: false, reviewed: false, ...o });
+  test("ordine per modulo e numero, seguite e ripassate, tempo che manca", () => {
+    exam({ id: "e", exam_lesson_min: 30 });
+    lesson("b2", 2, { lesson_module: "B" }); lesson("a10", 10, { lesson_module: "A", done: true }); lesson("a2", 2, { lesson_module: "A", done: true, reviewed: true });
+    assert.deepEqual([...C.lessonsOf({ id: "e" }).map((l) => l.id)], ["a2", "a10", "b2"]);
+    const s = C.lessonStats(S.d.milestones.find((m) => m.id === "e"), DAY);
+    assert.equal(s.total, 3); assert.equal(s.seen, 2); assert.equal(s.reviewed, 1);
+    assert.equal(s.next.id, "b2"); assert.equal(s.nextReview.id, "a10");
+    assert.equal(s.leftMin, 30 + 30);   // 1 da seguire (30) + 2 da ripassare (15 + 15)
+  });
+  test("le fasi: primo studio = seguite, ripasso = ripassate", () => {
+    exam({ id: "e" });
+    lesson("l1", 1, { done: true, reviewed: true }); lesson("l2", 2, { done: true }); lesson("l3", 3); lesson("l4", 4);
+    const m = S.d.milestones.find((x) => x.id === "e");
+    assert.equal(C.examPhasePct(m, "studio"), 50);
+    assert.equal(C.examPhasePct(m, "ripasso"), 25);
+  });
+  test("ritmo: niente data, niente ritmo; con la data lezioni al giorno", () => {
+    exam({ id: "e" });
+    for (let i = 1; i <= 10; i++) lesson("l" + i, i);
+    const m = S.d.milestones.find((x) => x.id === "e");
+    assert.equal(C.lessonPace(m, DAY), null);
+    m.exam_date = "2026-11-06";   // 5 giorni prima dell'appello
+    const p = C.lessonPace(m, DAY);
+    assert.equal(p.days, 5); assert.equal(p.seePerDay, 2); assert.equal(p.revPerDay, 2); assert.equal(p.ok, false);
+  });
+});

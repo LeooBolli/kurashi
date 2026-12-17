@@ -284,6 +284,10 @@ const Today = (() => {
       if (!books.length) h += `<p class="d-note">Nessun libro in corso: aggiungine uno in Lettura.</p>`;
     }
     if (t === "books") h += radios("which", "Libri da mostrare", [["", "Quelli che sto leggendo"], ["all", "Anche quelli da leggere"]], o.which || "");
+    if (t === "nextLesson" || t === "lessonPace") {
+      const list = Calc.lessonExams().filter((m) => t === "nextLesson" || Calc.lessonPace(m)).map((m) => [m.id, m.title]);
+      h += select("exam", "Esame", [["", t === "nextLesson" ? "Automatico (il primo con la stella)" : "Automatico (l'appello più vicino)"], ...list], o.exam);
+    }
     if (t === "exam") {
       const exams = Store.d.milestones.filter((x) => x.is_exam && (Calc.msPct(x) < 100 || x.id === o.exam))
         .sort((a, b) => (a.exam_date || "9999").localeCompare(b.exam_date || "9999"))
@@ -354,7 +358,7 @@ const Today = (() => {
     Sheet.open({
       title: "Aggiungi un widget",
       onClose: after,
-      body: `<div class="dash-sheet"><div class="d-picks">${all.map(([k, d]) => `<div class="d-pick">${preview(k)}<button class="d-pickbtn" type="button" data-pick="${k}"><span class="d-ic">${ic(d.icon, 17)}</span><span class="d-pt"><b>${d.title}${fresh.includes(k) ? ` <em class="d-new">Nuovo</em>` : ""}</b><small>${used.has(k) ? "Già nella Home · aggiungine un altro" : sizesOf(d).map((x) => SIZE_NAMES[x]).join(" · ")}</small></span></button></div>`).join("")}</div></div>`,
+      body: `<div class="dash-sheet"><div class="d-picks">${all.map(([k, d]) => d.available && !d.available() ? `<div class="d-pick off"><div class="d-pickbtn" aria-disabled="true"><span class="d-ic">${ic(d.icon, 17)}</span><span class="d-pt"><b>${d.title}</b><small>${d.unavailable || "Non disponibile per ora"}</small></span></div></div>` : `<div class="d-pick">${preview(k)}<button class="d-pickbtn" type="button" data-pick="${k}"><span class="d-ic">${ic(d.icon, 17)}</span><span class="d-pt"><b>${d.title}${fresh.includes(k) ? ` <em class="d-new">Nuovo</em>` : ""}</b><small>${used.has(k) ? "Già nella Home · aggiungine un altro" : sizesOf(d).map((x) => SIZE_NAMES[x]).join(" · ")}</small></span></button></div>`).join("")}</div></div>`,
       onMount: (root) => {
         root.addEventListener("click", (e) => {
           const p = e.target.closest("[data-pick]");

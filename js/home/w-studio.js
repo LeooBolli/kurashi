@@ -4,7 +4,7 @@
 // mini() per cerchio e capsula, render(formato, opzioni) → { html }. Vedi js/home/kit.js.
 // ============================================================
 (() => {
-  const { ic, esc, head, big, empty, hours, mmss, linkLabel, focusOk, minOf, remainingSec, startBtn } = HomeKit;
+  const { ic, esc, head, big, empty, hours, mmss, linkLabel, focusOk, minOf, remainingSec, startBtn, track } = HomeKit;
   Object.assign(HomeWidgets, {
     focusStats: {
       title: "Ore di focus", icon: "timer", sizes: ["c", "s", "p", "mh"], go: "focus",
@@ -91,6 +91,101 @@
         const x = this.data(), [v, u] = this.val(x.due);
         if (!x.plan.length) return { html: head("cap", "Studio di oggi") + `<div class="d-wb">${empty("Scegli gli esami in Studio e aggiungi date e ore.")}</div>` };
         return { html: head("cap", "Studio di oggi", x.now ? "" : "Piano completato") + `<div class="d-wb end">${big(x.due ? v : "Fatto", x.due ? u : "")}<span class="d-cap">${x.now ? esc(x.now.m.title) : `${x.exams} ${x.exams === 1 ? "esame" : "esami"} in programma`}</span></div>` };
+      }
+    },
+    // ---------- Lezioni ----------
+    // Prossima lezione da seguire (o da ripassare) dell'esame scelto, o del primo con la stella
+    nextLesson: {
+      title: "Prossima lezione", icon: "cap", sizes: ["s", "p", "mh", "mv"], go: "focus",
+      pick(o) {
+        const list = Calc.lessonExams(), chosen = o && o.exam ? list.find((m) => m.id === o.exam) : null;
+        const m = chosen || list.find((x) => { const s = Calc.lessonStats(x); return s.next || s.nextReview; }) || list[0];
+        if (!m) return null;
+        const s = Calc.lessonStats(m), l = s.next || s.nextReview;
+        return { m, s, l, review: !s.next && !!s.nextReview };
+      },
+      btns(x, wide) {
+        if (!x.l) return "";
+        const done = `<button type="button" class="d-btn deep sm" data-act="${x.review ? "lesson-rev" : "lesson-seen"}" data-id="${x.l.id}" aria-label="${x.review ? "Ripassata" : "Seguita"}: ${esc(Focus.lessonName(x.l))}">${ic(x.review ? "repeat" : "check", 14, 2.4)}${wide ? (x.review ? "Ripassata" : "Seguita") : ""}</button>`;
+        const play = focusOk() && Focus.run ? "" : `<button type="button" class="d-btn glassy sm" data-act="lesson-study" data-id="${x.l.id}" aria-label="Studia ${esc(Focus.lessonName(x.l))} per ${x.s.min} minuti">${ic("play", 14)}${wide ? `${x.s.min} min` : ""}</button>`;
+        return `<div class="d-acts">${done}${play}</div>`;
+      },
+      mini(o, sz) {
+        const x = this.pick(o);
+        if (!x) return { icon: "cap", title: "Prossima lezione", value: "—", cap: "Nessun esame con lezioni", p: null };
+        if (!x.l) return { icon: "cap", title: esc(x.m.title), value: "Fatto", cap: "Tutte seguite e ripassate", p: 1 };
+        return { icon: "cap", title: esc(x.m.title), value: x.l.lesson_no, unit: `/${x.s.total}`, cap: esc(x.l.title), p: x.s.seen / x.s.total,
+          action: `<button type="button" class="d-cbtn" data-act="${x.review ? "lesson-rev" : "lesson-seen"}" data-id="${x.l.id}" aria-label="${x.review ? "Ripassata" : "Seguita"}: ${esc(Focus.lessonName(x.l))}">${ic(x.review ? "repeat" : "check", 15, 2.4)}</button>` };
+      },
+      render(sz, o) {
+        const x = this.pick(o);
+        if (!x) return { html: head("cap", "Prossima lezione") + `<div class="d-wb">${empty("Aggiungi le lezioni dalla cartella in Studio.", `<button type="button" class="d-btn deep sm" data-act="go" data-id="focus">Studio</button>`)}</div>` };
+        if (!x.l) return { html: head("cap", "Prossima lezione", esc(x.m.title)) + `<div class="d-wb center-v">${empty("Tutte le lezioni seguite e ripassate.")}</div>` };
+        const kind = x.review ? "Da ripassare" : "Da seguire";
+        if (sz === "s") return { html: head("cap", kind, esc(x.m.title)) + `<div class="d-wb end">${big(x.l.lesson_no, `di ${x.s.total}`)}<span class="d-cap">${esc(x.l.title)}</span>${this.btns(x, false)}</div>` };
+        const tall = sz === "mv";
+        return { html: head("cap", `${kind} · ${x.l.lesson_no}/${x.s.total}`, esc(x.m.title)) + `<div class="d-wb end">${tall && x.l.lesson_module ? `<span class="d-muted">${esc(x.l.lesson_module)}</span>` : ""}<b class="d-lesson">${esc(x.l.title)}</b>${tall ? track((x.s.seen / x.s.total) * 100, `${x.s.seen} di ${x.s.total} seguite`) : ""}${this.btns(x, true)}</div>` };
+      }
+    },
+    // Tutti gli esami con le lezioni: seguite, ripassate e giorni all'appello
+    examsProgress: {
+      title: "Avanzamento esami", icon: "cap", sizes: ["mh", "mv", "lh", "lv"], go: "focus",
+      render(sz) {
+        const list = Calc.lessonExams().filter((m) => m.exam_fav);
+        const all = list.length ? list : Calc.lessonExams();
+        if (!all.length) return { html: head("cap", "Avanzamento esami") + `<div class="d-wb">${empty("Aggiungi le lezioni dalla cartella in Studio.")}</div>` };
+        const today = U.today();
+        return { html: head("cap", "Avanzamento esami", `${all.length} ${all.length === 1 ? "esame" : "esami"}`) + `<div class="d-wb"><ul class="d-exams">${all.map((m) => {
+          const s = Calc.lessonStats(m), left = m.exam_date ? U.diffDays(today, m.exam_date) : null;
+          const when = left == null ? "" : left < 0 ? " · appello passato" : left === 0 ? " · appello oggi" : ` · tra ${left} gg`;
+          return `<li><b class="d-exn">${esc(m.title)}</b>
+            <div class="lesson-bars sm"><span><i style="width:${(s.seen / s.total) * 100}%"></i></span><span class="rev"><i style="width:${(s.reviewed / s.total) * 100}%"></i></span></div>
+            <span class="d-cap tnum">${s.seen}/${s.total} seguite · ${s.reviewed} ripassate${when}</span></li>`;
+        }).join("")}</ul></div>` };
+      }
+    },
+    // Ritmo per l'appello: si può aggiungere solo se almeno un esame con lezioni ha la data (mai inventata)
+    lessonPace: {
+      title: "Ritmo per l'appello", icon: "target", sizes: ["c", "s", "p", "mh"], go: "focus",
+      available() { return Calc.lessonExams().some((m) => Calc.lessonPace(m)); },
+      unavailable: "Serve un esame con le lezioni e la data dell'appello",
+      pick(o) {
+        const paces = Calc.lessonExams().map((m) => Calc.lessonPace(m)).filter(Boolean).sort((a, b) => a.days - b.days);
+        return (o && o.exam && paces.find((p) => p.m.id === o.exam)) || paces[0] || null;
+      },
+      txt(p) { return p.ok ? "In pari per oggi" : `Oggi: ${[p.seeLeftToday ? `${p.seeLeftToday} da seguire` : "", p.revLeftToday ? `${p.revLeftToday} da ripassare` : ""].filter(Boolean).join(", ")}`; },
+      mini(o) {
+        const p = this.pick(o);
+        if (!p) return { icon: "target", title: "Ritmo per l'appello", value: "—", cap: "Aggiungi la data dell'appello", p: null };
+        return { icon: "target", title: esc(p.m.title), value: p.ok ? "OK" : p.seeLeftToday + p.revLeftToday, unit: p.ok ? "" : "oggi", cap: esc(this.txt(p)), p: p.s.seen / p.s.total };
+      },
+      render(sz, o) {
+        const p = this.pick(o);
+        if (!p) return { html: head("target", "Ritmo per l'appello") + `<div class="d-wb">${empty("Aggiungi la data dell'appello nella pagina dell'esame.")}</div>` };
+        const per = `${p.seePerDay} da seguire e ${p.revPerDay} da ripassare al giorno`;
+        if (sz === "s") return { cls: p.ok ? "blue" : "", html: head("target", "Ritmo", `tra ${p.days} gg`) + `<div class="d-wb end">${big(p.ok ? "OK" : p.seeLeftToday + p.revLeftToday, p.ok ? "" : "oggi")}<span class="d-cap">${esc(p.m.title)}</span></div>` };
+        return { cls: p.ok ? "blue" : "", html: head("target", "Ritmo per l'appello", `${esc(p.m.title)} · tra ${p.days} gg`) + `<div class="d-wb end"><b class="d-lesson">${esc(this.txt(p))}</b><span class="d-cap">${per}</span>${track((p.s.seen / p.s.total) * 100, `${p.s.seen} di ${p.s.total} seguite`)}</div>` };
+      }
+    },
+    // Settimana di studio: ore rispetto all'obiettivo, lezioni seguite e giorni di fila
+    studyWeek: {
+      title: "Settimana di studio", icon: "cal", sizes: ["c", "s", "p", "mh"], go: "focus",
+      data() {
+        const today = U.today(), mon = U.mondayOf(today), min = Calc.focusMinutes(mon, today), goal = Number(Store.cfg().focusWeeklyMin) || 600;
+        const lessons = Store.d.milestones.filter((x) => x.lesson_no != null && x.done && x.done_at && U.dateOf(x.done_at) >= mon).length;
+        const rev = Store.d.milestones.filter((x) => x.lesson_no != null && x.reviewed && x.reviewed_at && U.dateOf(x.reviewed_at) >= mon).length;
+        return { min, goal, lessons, rev, streak: Calc.studyStats(today, today).streak, mon, today };
+      },
+      mini() {
+        const x = this.data();
+        return { icon: "cal", title: "Settimana di studio", value: hours(x.min), unit: "h", cap: `${x.lessons} ${x.lessons === 1 ? "lezione" : "lezioni"} · ${x.streak} gg di fila`, p: x.min / x.goal };
+      },
+      render(sz) {
+        const x = this.data(), pct = U.clamp((x.min / x.goal) * 100, 0, 100);
+        if (sz === "s") return { html: head("cal", "Settimana", `${x.streak} gg di fila`) + `<div class="d-wb end">${big(hours(x.min), "h")}${track(pct)}<span class="d-cap">${x.lessons} ${x.lessons === 1 ? "lezione seguita" : "lezioni seguite"}</span></div>` };
+        const days = U.range(x.mon, U.addDays(x.mon, 6)), by = Calc.studyByDay(), max = Math.max(30, ...days.map((d) => by[d] || 0));
+        const cols = `<div class="d-wkcols" role="img" aria-label="Minuti di studio per giorno: ${days.map((d) => `${U.DOW_SHORT[U.dow(d) - 1]} ${Math.round(by[d] || 0)}`).join(", ")}">${days.map((d) => `<span class="${d === x.today ? "today" : ""} ${d > x.today ? "fut" : ""}"><i style="height:${((by[d] || 0) / max) * 100}%"></i><small>${U.DOW_SHORT[U.dow(d) - 1]}</small></span>`).join("")}</div>`;
+        return { html: head("cal", "Settimana di studio", `${x.streak} ${x.streak === 1 ? "giorno" : "giorni"} di fila`) + `<div class="d-wb end"><div class="d-row">${big(hours(x.min), `su ${hours(x.goal)} h`)}<span class="d-cap">${x.lessons} seguite · ${x.rev} ripassate</span></div>${cols}</div>` };
       }
     },
   });

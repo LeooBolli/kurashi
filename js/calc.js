@@ -233,10 +233,48 @@ const Calc = {
   childrenOf(m) { return Store.d.milestones.filter((x) => x.parent_id === m.id).sort((a, b) => a.position - b.position); },
   EXAM_PHASES: ["studio", "ripasso", "preparazione"],
   // Completamento 0..100 di una fase di un esame: argomenti spuntati / totali di quella fase
+  // Con le lezioni: Primo studio = lezioni seguite, Ripasso = lezioni ripassate (più gli argomenti scritti a mano)
   examPhasePct(m, phase) {
-    const items = this.childrenOf(m).filter((k) => k.phase === phase);
-    return items.length ? (items.filter((k) => k.done).length / items.length) * 100 : 0;
+    const kids = this.childrenOf(m);
+    const items = kids.filter((k) => k.phase === phase && (phase !== "ripasso" || k.lesson_no == null));
+    const lessons = phase === "ripasso" ? kids.filter((k) => k.lesson_no != null) : [];
+    const n = items.length + lessons.length;
+    return n ? ((items.filter((k) => k.done).length + lessons.filter((k) => k.reviewed).length) / n) * 100 : 0;
   },
+
+  // ---------- Lezioni ----------
+  // Lezioni di un esame in ordine: modulo (alfabetico, senza modulo prima) e numero
+  lessonsOf(m) {
+    return Store.d.milestones.filter((x) => x.parent_id === m.id && x.lesson_no != null)
+      .sort((a, b) => (a.lesson_module || "").localeCompare(b.lesson_module || "") || a.lesson_no - b.lesson_no);
+  },
+  lessonMin(m) { return Number(m.exam_lesson_min) || Number(Store.cfg().lessonMin) || 30; },
+  // Riepilogo: seguite, ripassate, prossima da seguire e da ripassare, tempo che manca (ripasso = metà lezione)
+  lessonStats(m, today = U.today()) {
+    const l = this.lessonsOf(m), min = this.lessonMin(m);
+    const seen = l.filter((x) => x.done), rev = l.filter((x) => x.reviewed);
+    const on = (iso) => iso && U.dateOf(iso) === today;
+    return {
+      total: l.length, seen: seen.length, reviewed: rev.length, min,
+      seenToday: seen.filter((x) => on(x.done_at)).length, reviewedToday: rev.filter((x) => on(x.reviewed_at)).length,
+      next: l.find((x) => !x.done) || null, nextReview: l.find((x) => x.done && !x.reviewed) || null,
+      leftMin: (l.length - seen.length) * min + Math.round(((l.length - rev.length) * min) / 2)
+    };
+  },
+  // Ritmo verso l'appello (solo con la data, mai inventata): lezioni da seguire e da ripassare al giorno.
+  // I giorni sono quelli prima dell'appello; ciò che fai oggi non cambia la quota di oggi.
+  lessonPace(m, today = U.today()) {
+    if (!m.exam_date || m.exam_date <= today) return null;
+    const s = this.lessonStats(m, today);
+    if (!s.total) return null;
+    const days = U.diffDays(today, m.exam_date);
+    const leftSeen = s.total - s.seen + s.seenToday, leftRev = s.total - s.reviewed + s.reviewedToday;
+    const seePerDay = Math.ceil(leftSeen / days), revPerDay = Math.ceil(leftRev / days);
+    const ok = s.seenToday >= seePerDay && s.reviewedToday >= revPerDay;
+    return { m, s, days, seePerDay, revPerDay, ok, seeLeftToday: Math.max(0, seePerDay - s.seenToday), revLeftToday: Math.max(0, revPerDay - s.reviewedToday) };
+  },
+  // Esami con le lezioni: prima quelli con la stella, poi per data d'appello
+  lessonExams() { return this.exams().filter((m) => this.lessonsOf(m).length).sort((a, b) => (b.exam_fav ? 1 : 0) - (a.exam_fav ? 1 : 0) || (a.exam_date || "9999").localeCompare(b.exam_date || "9999")); },
   // Completamento 0..100 di una tappa: per un esame è la media delle 3 fasi, altrimenti sottotappe fatte / totali
   msPct(m, asOf = null) {
     if (m.is_exam) return U.avg(this.EXAM_PHASES.map((p) => this.examPhasePct(m, p))) || 0;

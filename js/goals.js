@@ -290,22 +290,26 @@ const Goals = {
         <label>Ore previste<input type="number" name="exam_hours" min="0" max="2000" step="0.5" inputmode="decimal" value="${U.esc(m.exam_hours ?? "")}"></label>
         <label>Voto<input name="exam_grade" maxlength="10" placeholder="Es. 28 o Superato" value="${U.esc(m.exam_grade || "")}"></label>
       </div>
+      ${Calc.lessonsOf(m).length ? `<label>Minuti per lezione<input type="number" name="exam_lesson_min" min="5" max="240" step="5" inputmode="numeric" value="${Calc.lessonMin(m)}"></label>` : ""}
       <p class="hint">Con data e ore previste, Studio calcola quanto studiare ogni giorno. Come riferimento, 1 CFU vale circa 25 ore. Con il voto l'esame passa tra i superati.</p>
       <button class="btn ghost sm" type="submit">Salva</button>
     </form>`;
   },
 
   examPhaseHTML(m, phase) {
-    const items = Calc.childrenOf(m).filter((k) => k.phase === phase);
-    const pct = Calc.examPhasePct(m, phase);
+    // le lezioni si segnano nella loro scheda: qui restano gli argomenti scritti a mano e un riepilogo
+    const items = Calc.childrenOf(m).filter((k) => k.phase === phase && k.lesson_no == null);
+    const pct = Calc.examPhasePct(m, phase), ls = phase !== "preparazione" ? Calc.lessonStats(m) : null;
+    const lessonLine = ls && ls.total ? `<p class="muted small exam-lessons-line">${phase === "studio" ? `${ls.seen} di ${ls.total} lezioni seguite` : `${ls.reviewed} di ${ls.total} lezioni ripassate`} · si segnano in <button class="link" data-act="study-open-lessons" data-id="${U.esc(m.id)}" data-close="1">Lezioni</button></p>` : "";
     return `<div class="block exam-phase">
       <div class="block-head"><h3>${this.PHASE_LABELS[phase]}</h3><span class="muted small">${Math.round(pct)}%</span></div>
       ${Charts.bar({ value: pct, color: "var(--orange-500)", h: 6 })}
+      ${lessonLine}
       ${items.length ? `<ul class="checklist steps sm">${items.map((k) => `<li class="step ${k.done ? "done" : ""}"><div class="step-row">
         <button class="round xs ${k.done ? "on" : ""}" data-act="ms-toggle" data-id="${k.id}" aria-label="Completa">${Icon.svg("check", 11)}</button>
         <span class="step-title">${U.esc(k.title)}</span>
         <button class="icon-btn sm" data-act="ms-delete" data-id="${k.id}" aria-label="Elimina">${Icon.svg("x", 14)}</button>
-      </div></li>`).join("")}</ul>` : `<p class="muted small">Nessun argomento ancora.</p>`}
+      </div></li>`).join("")}</ul>` : lessonLine ? "" : `<p class="muted small">Nessun argomento ancora.</p>`}
       <form class="inline-add" data-act-submit="exam-topic-add" data-id="${m.id}" data-phase="${phase}"><input placeholder="Aggiungi un argomento…" maxlength="120" autocomplete="off"><button class="btn ghost sm" type="submit">Aggiungi</button></form>
     </div>`;
   },
@@ -475,7 +479,8 @@ Actions["exam-meta-save"] = (form) => {
     exam_date: f.get("exam_date") || null,
     exam_cfu: f.get("exam_cfu") ? Number(f.get("exam_cfu")) : null,
     exam_hours: f.get("exam_hours") ? Number(f.get("exam_hours")) : null,
-    exam_grade: (f.get("exam_grade") || "").trim() || null
+    exam_grade: (f.get("exam_grade") || "").trim() || null,
+    ...(f.has("exam_lesson_min") ? { exam_lesson_min: Number(f.get("exam_lesson_min")) || null } : {})
   });
   Goals.refreshExam();
   U.toast("Salvato");

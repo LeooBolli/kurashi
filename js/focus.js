@@ -23,6 +23,7 @@ const Focus = {
   tab: "over",        // scheda aperta nella pagina di un esame
   refocus: null,      // fase in cui riportare il cursore dopo aver aggiunto un argomento
   link: "",           // "g:<id>" (obiettivo), "m:<id>" (esame) oppure "h:<id>" (abitudine in minuti)
+  lesson: null,       // lezione su cui parte la prossima sessione (alla fine si propone di segnarla)
   run: null,          // {startedAt, durationMin, link, lastSeen}
   result: null,       // esito dell'ultima sessione, mostrato finché non ne avvii un'altra
   timer: null,
@@ -102,7 +103,8 @@ const Focus = {
 
   start() {
     this.result = null;
-    this.run = { startedAt: Date.now(), durationMin: this.minutes, link: this.link, lastSeen: Date.now() };
+    this.run = { startedAt: Date.now(), durationMin: this.minutes, link: this.link, lastSeen: Date.now(), lesson: this.lesson || null };
+    this.lesson = null;
     this.save();
     this.startTicker();
     this.requestWake();
@@ -161,7 +163,7 @@ const Focus = {
       if (habit && habit.kind === "qty" && (habit.unit || "").toLowerCase().startsWith("min")) {
         Store.setLog(habit.id, U.today(), Calc.value(habit, U.today()) + run.durationMin);
       }
-      this.result = { ok: true, minutes: run.durationMin, id: row && row.id };
+      this.result = { ok: true, minutes: run.durationMin, id: row && row.id, lesson: run.lesson || null };
       if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
     } else if (elapsed >= 15) {
       Store.insert("focus_sessions", { ...base, completed: false });
@@ -190,6 +192,16 @@ const Focus = {
     </section>`;
   },
   favCard(m, running) {
+    const ls = Calc.lessonStats(m);
+    if (ls.total) {
+      const nx = ls.next || ls.nextReview;
+      return `<li class="study-fav">
+        <div class="study-fav-top">${this.star(m)}<button class="study-main" data-act="study-open-lessons" data-id="${U.esc(m.id)}"><span class="study-t"><b>${U.esc(m.title)}</b><small>${this.whenText(m)}</small></span></button>${running || !nx ? "" : this.lessonPlay(nx, m)}</div>
+        <div class="study-fav-num"><span>${ls.seen}/${ls.total} seguite · ${ls.reviewed}/${ls.total} ripassate</span><span>${ls.leftMin ? `mancano ~${U.fmtMin(ls.leftMin)}` : "Tutto fatto"}</span></div>
+        ${this.lessonBars(ls)}
+        ${nx ? `<p class="muted small study-next">${ls.next ? "Prossima" : "Da ripassare"}: ${U.esc(this.lessonName(nx))}</p>` : ""}
+      </li>`;
+    }
     const hours = Number(m.exam_hours) || 0, pct = Math.round(Calc.msPct(m)), min = Calc.examMin(m);
     return `<li class="study-fav">
       <div class="study-fav-top">${this.star(m)}<button class="study-main" data-act="study-open" data-id="${U.esc(m.id)}"><span class="study-t"><b>${U.esc(m.title)}</b><small>${this.whenText(m)}</small></span></button>${running ? "" : this.playBtn(m)}</div>
@@ -213,10 +225,103 @@ const Focus = {
       ${favs.length ? this.todayHTML(running) : ""}
       ${this.weekHTML()}
       <section class="card study-block">
-        <div class="block-head"><h2 class="h3">Tutti gli esami</h2><span class="muted small">${all.length}</span></div>
+        <div class="block-head"><h2 class="h3">Tutti gli esami <span class="muted small">${all.length}</span></h2>${this.importBtn()}</div>
         ${all.length ? `<ul class="study-rest">${all.map((m) => `<li>${this.star(m)}<button class="study-main" data-act="study-open" data-id="${U.esc(m.id)}"><span class="study-t"><b>${U.esc(m.title)}</b><small>${this.whenText(m)}${m.goal_id ? "" : " · Esterno"}</small></span>${Icon.svg("right", 16)}</button></li>`).join("")}</ul>` : `<p class="muted small">Nessun esame: aggiungine uno, o trasforma in esame una tappa di un obiettivo.</p>`}
         ${past.length ? `<div class="study-past"><h3>Superati</h3><div class="chips-row">${past.map((m) => `<button class="chip link" data-act="study-open" data-id="${U.esc(m.id)}">${U.esc(m.title)} · ${U.esc(m.exam_grade)}</button>`).join("")}</div></div>` : ""}
       </section>`;
+  },
+
+  // ---------- lezioni ----------
+  lessonName(l) { return `${l.lesson_no} · ${l.title}`; },
+  lessonBars(ls) {
+    return `<div class="lesson-bars" role="img" aria-label="${ls.seen} di ${ls.total} lezioni seguite, ${ls.reviewed} ripassate">
+      <span><i style="width:${ls.total ? (ls.seen / ls.total) * 100 : 0}%"></i></span><span class="rev"><i style="width:${ls.total ? (ls.reviewed / ls.total) * 100 : 0}%"></i></span></div>`;
+  },
+  lessonPlay(l, m) { return `<button class="icon-btn study-go" data-act="lesson-study" data-id="${U.esc(l.id)}" aria-label="Studia la lezione ${U.esc(this.lessonName(l))} per ${Calc.lessonMin(m)} minuti">${Icon.svg("playFill", 18)}</button>`; },
+  lessonsPane(m) {
+    const ls = Calc.lessonStats(m), list = Calc.lessonsOf(m), pace = Calc.lessonPace(m), running = !!this.run;
+    const mods = [];
+    for (const l of list) { const k = l.lesson_module || ""; if (!mods.length || mods[mods.length - 1].k !== k) mods.push({ k, items: [] }); mods[mods.length - 1].items.push(l); }
+    const nx = ls.next || ls.nextReview;
+    return `<div class="lesson-head">
+        <div class="study-stats">
+          <div><b>${ls.seen}<small>/${ls.total}</small></b><span>lezioni seguite</span></div>
+          <div><b>${ls.reviewed}<small>/${ls.total}</small></b><span>lezioni ripassate</span></div>
+          <div><b>${ls.leftMin ? "~" + U.fmtMin(ls.leftMin) : "–"}</b><span>che mancano (${ls.min} min a lezione)</span></div>
+          <div><b>${pace ? `${pace.seePerDay}+${pace.revPerDay}` : "–"}</b><span>${pace ? `al giorno per l'appello (seguire + ripassare)` : "al giorno: serve la data dell'appello"}</span></div>
+        </div>
+        ${this.lessonBars(ls)}
+        <div class="lesson-legend"><span>Seguite</span><span class="rev">Ripassate</span></div>
+        ${nx ? `<div class="lesson-next"><span class="study-t"><small>${ls.next ? "Prossima da seguire" : "Prossima da ripassare"}</small><b>${U.esc(this.lessonName(nx))}</b></span>
+          ${running ? "" : `<button class="btn primary sm" data-act="lesson-study" data-id="${U.esc(nx.id)}">${Icon.svg("play", 14)} ${ls.min} min</button>`}
+          <button class="btn ghost sm" data-act="${ls.next ? "lesson-seen" : "lesson-rev"}" data-id="${U.esc(nx.id)}">${Icon.svg(ls.next ? "check" : "repeat", 14)} ${ls.next ? "Seguita" : "Ripassata"}</button></div>` : `<p class="result ok"><b>Tutte le lezioni seguite e ripassate</b></p>`}
+      </div>
+      ${mods.map(({ k, items }) => `<div class="lesson-mod">${k ? `<h3 class="mini-h">${U.esc(k)} <small class="muted">${items.filter((x) => x.done).length}/${items.length}</small></h3>` : ""}
+        <ul class="lesson-list">${items.map((l) => `<li class="${l.done ? "seen" : ""} ${l.reviewed ? "rev" : ""}">
+          <span class="lesson-no">${l.lesson_no}</span>
+          <span class="study-t"><b>${U.esc(l.title)}</b>${l.done ? `<small>Seguita il ${U.fmtShort(U.dateOf(l.done_at || l.created_at))}${l.reviewed && l.reviewed_at ? ` · ripassata il ${U.fmtShort(U.dateOf(l.reviewed_at))}` : ""}</small>` : ""}</span>
+          <button class="lesson-tog ${l.done ? "on" : ""}" data-act="lesson-seen" data-id="${U.esc(l.id)}" aria-pressed="${!!l.done}" aria-label="Seguita: ${U.esc(this.lessonName(l))}" title="Seguita">${Icon.svg("check", 16)}</button>
+          <button class="lesson-tog rev ${l.reviewed ? "on" : ""}" data-act="lesson-rev" data-id="${U.esc(l.id)}" aria-pressed="${!!l.reviewed}" aria-label="Ripassata: ${U.esc(this.lessonName(l))}" title="Ripassata">${Icon.svg("repeat", 16)}</button>
+        </li>`).join("")}</ul></div>`).join("")}
+      <details class="lesson-bulk"><summary>Segna più lezioni insieme</summary>
+        <form class="form" data-act-submit="lesson-upto" data-id="${U.esc(m.id)}">
+          <label>Ho seguito tutte le lezioni fino a<select name="upto">${list.map((l) => `<option value="${U.esc(l.id)}">${U.esc((l.lesson_module ? l.lesson_module + " · " : "") + this.lessonName(l))}</option>`).join("")}</select></label>
+          <label class="check"><input type="checkbox" name="rev"><span><b>E le ho anche ripassate</b></span></label>
+          <button class="btn ghost sm" type="submit">Segna</button>
+        </form></details>
+      ${Calc.EXAM_PHASES.map((p) => (p === "preparazione" || Calc.childrenOf(m).some((k) => k.phase === p && k.lesson_no == null) ? Goals.examPhaseHTML(m, p) : "")).join("")}`;
+  },
+
+  // ---------- importazione dalla cartella Magistrale (solo l'account principale) ----------
+  norm(t) { return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’'`]/g, "'").replace(/[^a-z0-9']+/gi, " ").trim().toLowerCase(); },
+  PREP_RX: /paniere|autovalutazione|\btest\b|simulazion/i,
+  // files: FileList di <input webkitdirectory>. Ogni sottocartella con PDF numerati («12 - Titolo.pdf») è un esame,
+  // le sue sottocartelle sono moduli; paniere e test diventano Preparazione. Modulistica e il resto si ignorano.
+  planImport(files) {
+    const byExam = new Map();
+    for (const f of files) {
+      const parts = (f.webkitRelativePath || f.name).split("/").filter(Boolean);
+      if (parts.length < 3 || parts.some((x) => x.startsWith("."))) continue;   // root/Esame/[Modulo/]file
+      const exam = parts[1].trim(), file = parts[parts.length - 1], module = parts.length > 3 ? parts.slice(2, -1).join(" / ").trim() : null;
+      if (/^modulistica$/i.test(exam)) continue;
+      const e = byExam.get(exam) || { folder: exam, lessons: [], prep: [] };
+      const mm = file.match(/^(\d+)\s*[-–.]\s*(.+?)\s*\.pdf$/i);
+      if (mm) e.lessons.push({ no: Number(mm[1]), title: mm[2].replace(/\s+/g, " ").trim(), module, file: parts.slice(2).join("/") });
+      else if (this.PREP_RX.test(file) && !/^~\$/.test(file)) e.prep.push({ title: file.replace(/\.[^.]+$/, "").replace(/\s+/g, " ").trim(), file: parts.slice(2).join("/") });
+      byExam.set(exam, e);
+    }
+    const exams = Store.d.milestones.filter((x) => x.is_exam && !x.parent_id);
+    return [...byExam.values()].filter((e) => e.lessons.length).map((e) => {
+      const m = exams.find((x) => x.exam_folder === e.folder) || exams.find((x) => this.norm(x.title) === this.norm(e.folder));
+      const have = new Set(m ? Store.d.milestones.filter((x) => x.parent_id === m.id && x.lesson_file).map((x) => x.lesson_file) : []);
+      return { ...e, m, newLessons: e.lessons.filter((l) => !have.has(l.file)), newPrep: e.prep.filter((p) => !have.has(p.file)) };
+    });
+  },
+  async importFolder(files) {
+    if (!Auth.isOwner()) return;
+    const plan = this.planImport(files);
+    if (!plan.length) return U.toast("In questa cartella non trovo lezioni (PDF che iniziano con un numero)");
+    const todo = plan.filter((e) => e.newLessons.length || e.newPrep.length || !e.m);
+    if (!todo.length) return U.toast("Tutto già aggiornato: nessuna lezione nuova");
+    const lines = todo.map((e) => `${e.m ? e.m.title : `${e.folder} (esame nuovo)`}: ${e.newLessons.length} ${e.newLessons.length === 1 ? "lezione" : "lezioni"}${e.newPrep.length ? ` e ${e.newPrep.length} di preparazione` : ""}`);
+    if (!await UI.confirm({ title: "Aggiungere le lezioni?", text: lines.join(" · "), confirmLabel: "Aggiungi" })) return;
+    let n = 0;
+    for (const e of todo) {
+      let m = e.m;
+      if (!m) m = Store.insert("milestones", { goal_id: null, title: e.folder, is_exam: true, exam_fav: true, exam_folder: e.folder, done: false, done_at: null, position: 0 });
+      else if (m.exam_folder !== e.folder) Store.update("milestones", m.id, { exam_folder: e.folder });
+      const pos = Calc.childrenOf(m).length;
+      const rows = [
+        ...e.newLessons.map((l, i) => ({ goal_id: m.goal_id, parent_id: m.id, phase: "studio", title: l.title, lesson_no: l.no, lesson_module: l.module, lesson_file: l.file, done: false, done_at: null, reviewed: false, reviewed_at: null, position: pos + i })),
+        ...e.newPrep.map((p, i) => ({ goal_id: m.goal_id, parent_id: m.id, phase: "preparazione", title: p.title, lesson_file: p.file, done: false, done_at: null, position: pos + e.newLessons.length + i }))
+      ];
+      if (rows.length) Store.insertMany("milestones", rows);
+      n += e.newLessons.length;
+    }
+    U.toast(`${n} ${n === 1 ? "lezione aggiunta" : "lezioni aggiunte"}`);
+  },
+  importBtn() {
+    return Auth.isOwner() ? `<label class="btn ghost sm study-import" title="Scegli la cartella Magistrale: aggiunge solo le lezioni nuove">${Icon.svg("sync", 14)} Aggiorna dalla cartella<input type="file" webkitdirectory multiple class="sr" data-study-import></label>` : "";
   },
 
   // ---------- pagina del singolo esame (#/focus/<id>) ----------
@@ -231,10 +336,10 @@ const Focus = {
       <div class="page-head study-head"><div><p class="eyebrow">${g ? U.esc(g.title) : "Esame esterno"}</p><h1 class="title">${U.esc(m.title)}</h1><p class="sub">${this.whenText(m)}</p></div>${this.star(m)}</div>
       <section class="card study-hero">
         ${Charts.ring({ value: pct / 100, size: 84, stroke: 8, color: "var(--blue-500)", inner: `<b>${pct}%</b>` })}
-        <div class="study-t"><b>${this.hoursText(m)}</b><small>studiate</small></div>
+        <div class="study-t"><b>${this.hoursText(m)}</b><small>studiate${Calc.lessonsOf(m).length ? ` · ${Calc.lessonStats(m).seen}/${Calc.lessonStats(m).total} lezioni seguite` : ""}</small></div>
         ${running ? "" : `<button class="btn primary" data-act="study-start" data-id="${U.esc(m.id)}">${Icon.svg("play", 16)} Studia ${this.minutes} min</button>`}
       </section>
-      <div class="seg tabs4">${this.TABS.map(([k, l]) => `<button class="${this.tab === k ? "on" : ""}" data-act="study-tab" data-id="${k}" aria-pressed="${this.tab === k}">${l}</button>`).join("")}</div>
+      <div class="seg tabs4">${this.TABS.map(([k, l]) => [k, k === "topics" && Calc.lessonsOf(m).length ? "Lezioni" : l]).map(([k, l]) => `<button class="${this.tab === k ? "on" : ""}" data-act="study-tab" data-id="${k}" aria-pressed="${this.tab === k}">${l}</button>`).join("")}</div>
       <section class="card study-pane">${this[this.tab + "Pane"](m)}</section>
     </div>`;
     if (this.refocus) {
@@ -247,7 +352,7 @@ const Focus = {
     return `${Goals.examFormHTML(m)}
       <div class="btn-row">${m.goal_id ? `<button class="btn ghost danger sm" data-act="ms-exam" data-id="${U.esc(m.id)}">Non è più un esame</button>` : `<button class="btn ghost danger sm" data-act="exam-delete" data-id="${U.esc(m.id)}">Elimina l'esame</button>`}</div>`;
   },
-  topicsPane(m) { return Calc.EXAM_PHASES.map((p) => Goals.examPhaseHTML(m, p)).join(""); },
+  topicsPane(m) { return Calc.lessonsOf(m).length ? this.lessonsPane(m) : Calc.EXAM_PHASES.map((p) => Goals.examPhaseHTML(m, p)).join(""); },
   slotsPane(m) {
     const slots = [...(m.exam_slots || [])].sort((a, b) => a.dow - b.dow || a.time.localeCompare(b.time));
     const planned = U.sum(slots.map((s) => s.min)), p = Calc.examPlan().find((x) => x.m.id === m.id);
@@ -449,7 +554,10 @@ const Focus = {
     const r = this.result;
     if (r.ok) {
       const s = r.id && Store.d.focus_sessions.find((x) => x.id === r.id);
-      return `<div class="result ok"><b>Sessione completata</b><span>${U.fmtMin(r.minutes)} di concentrazione registrati.</span>
+      const ls = r.lesson && Store.d.milestones.find((x) => x.id === r.lesson);
+      const lessonBtn = !ls ? "" : !ls.done ? `<button class="btn primary sm study-lesson-done" data-act="lesson-seen" data-id="${U.esc(ls.id)}">${Icon.svg("check", 14)} Segna seguita: ${U.esc(this.lessonName(ls))}</button>`
+        : !ls.reviewed ? `<button class="btn primary sm study-lesson-done" data-act="lesson-rev" data-id="${U.esc(ls.id)}">${Icon.svg("repeat", 14)} Segna ripassata: ${U.esc(this.lessonName(ls))}</button>` : "";
+      return `<div class="result ok"><b>Sessione completata</b><span>${U.fmtMin(r.minutes)} di concentrazione registrati.</span>${lessonBtn}
         ${s ? (s.label ? `<span class="study-note-saved">${Icon.svg("check", 14)} «${U.esc(s.label)}»</span>`
           : `<form class="study-note-form" data-act-submit="focus-note" data-id="${U.esc(s.id)}"><input name="note" maxlength="300" autocomplete="off" placeholder="Cosa hai studiato? (facoltativo)" aria-label="Cosa hai studiato in questa sessione"><button class="btn ghost sm" type="submit">Salva</button></form>`) : ""}</div>`;
     }
@@ -580,6 +688,55 @@ Actions["focus-note"] = (form) => {
   const note = String(new FormData(form).get("note") || "").trim();
   if (note) Store.update("focus_sessions", form.dataset.id, { label: note });
 };
+Actions["study-open-lessons"] = (el) => { Focus.tab = "topics"; location.hash = `#/focus/${el.dataset.id}`; };
+Actions["lesson-seen"] = (el) => {
+  const l = Store.d.milestones.find((x) => x.id === el.dataset.id);
+  if (!l) return;
+  const on = !l.done;
+  // togliere «seguita» toglie anche «ripassata»
+  Store.update("milestones", l.id, on ? { done: true, done_at: new Date().toISOString() } : { done: false, done_at: null, reviewed: false, reviewed_at: null });
+  if (on && Focus.result && Focus.result.lesson === l.id) Focus.result.lesson = null;
+  Goals.syncParent(l.parent_id);
+};
+Actions["lesson-rev"] = (el) => {
+  const l = Store.d.milestones.find((x) => x.id === el.dataset.id);
+  if (!l) return;
+  const on = !l.reviewed, now = new Date().toISOString();
+  // ripassata implica seguita
+  Store.update("milestones", l.id, on ? { reviewed: true, reviewed_at: now, ...(l.done ? {} : { done: true, done_at: now }) } : { reviewed: false, reviewed_at: null });
+  if (on && Focus.result && Focus.result.lesson === l.id) Focus.result.lesson = null;
+  Goals.syncParent(l.parent_id);
+};
+Actions["lesson-upto"] = (form) => {
+  const m = Store.d.milestones.find((x) => x.id === form.dataset.id), f = new FormData(form);
+  if (!m) return;
+  const list = Calc.lessonsOf(m), k = list.findIndex((l) => l.id === f.get("upto")), rev = f.get("rev") === "on", now = new Date().toISOString();
+  if (k < 0) return;
+  let n = 0;
+  list.slice(0, k + 1).forEach((l) => {
+    const patch = {};
+    if (!l.done) Object.assign(patch, { done: true, done_at: now });
+    if (rev && !l.reviewed) Object.assign(patch, { reviewed: true, reviewed_at: now });
+    if (Object.keys(patch).length) { Store.update("milestones", l.id, patch); n++; }
+  });
+  Goals.syncParent(m.id);
+  U.toast(n ? `${n} ${n === 1 ? "lezione segnata" : "lezioni segnate"}` : "Erano già segnate");
+};
+Actions["lesson-study"] = (el) => {
+  const l = Store.d.milestones.find((x) => x.id === el.dataset.id), m = l && Store.d.milestones.find((x) => x.id === l.parent_id);
+  if (!l || !m || Focus.run) return;
+  Focus.link = "m:" + m.id;
+  Focus.minutes = Calc.lessonMin(m);
+  Focus.lesson = l.id;
+  Focus.start();
+  App.go("focus");
+  window.scrollTo(0, 0);
+};
+document.addEventListener("change", (e) => {
+  const i = e.target.closest && e.target.closest("[data-study-import]");
+  if (!i || !i.files || !i.files.length) return;
+  Focus.importFolder([...i.files]).finally(() => { i.value = ""; });
+});
 Actions["focus-lock"] = () => Focus.lockNow();
 Actions["focus-lock-cancel"] = () => Focus.cancelLock();
 Actions["focus-giveup"] = async () => {

@@ -552,3 +552,22 @@
 .dash .d-grid.picking .d-slot { border-color: color-mix(in srgb, var(--d-hot) 55%, transparent); color: var(--d-hot); background: color-mix(in srgb, var(--d-hot) 7%, transparent); }
 .dash .d-grid.editing .d-w.d-sel { animation: none; outline: 3px solid var(--d-hot); outline-offset: 4px; z-index: 5; }
 .dash .d-ghost { border-radius: var(--d-rw); border: 2px dashed var(--d-hot); background: color-mix(in srgb, var(--d-hot) 12%, transparent); pointer-events: none; z-index: 1; }
+
+/* ---------- Widget dello studio ---------- */
+.dash .d-lesson { font: 600 15px/1.25 var(--d-display); flex: none; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.dash .d-exams { list-style: none; margin: 0; padding: 0 2px 0 0; display: grid; gap: 12px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; }
+.dash .d-exams li { display: grid; gap: 5px; min-width: 0; }
+.dash .d-exn { font-size: 13px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.dash .d-exams .d-cap { font-size: 11px; -webkit-line-clamp: 1; }
+.dash .lesson-bars { display: grid; gap: 3px; }
+.dash .lesson-bars span { display: block; height: 5px; border-radius: 99px; background: var(--d-line); overflow: hidden; }
+.dash .lesson-bars i { display: block; height: 100%; border-radius: inherit; background: var(--d-deep); }
+.dash .lesson-bars .rev i { background: var(--d-hot); }
+.dash .d-w[data-size="lh"] .d-exams { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; align-content: start; }
+.dash .d-wkcols { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; height: 64px; align-items: end; }
+.dash .d-wkcols span { display: grid; grid-template-rows: 1fr auto; height: 100%; gap: 3px; text-align: center; }
+.dash .d-wkcols i { align-self: end; display: block; min-height: 3px; border-radius: 4px; background: var(--d-deep); }
+.dash .d-wkcols .today i { background: var(--d-hot); }
+.dash .d-wkcols .fut i { opacity: .35; }
+.dash .d-wkcols small { font-size: 10px; color: var(--d-ink3); font-weight: 600; }
+.dash-sheet .d-pick.off { opacity: .55; }

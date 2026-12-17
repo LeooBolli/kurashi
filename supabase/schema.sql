@@ -421,3 +421,15 @@ alter table milestones add column if not exists exam_hours numeric(6,1);
 -- Studio: esami in preparazione (preferiti) e sessioni settimanali [{ id, dow, time, min }]
 alter table milestones add column if not exists exam_fav boolean not null default false;
 alter table milestones add column if not exists exam_slots jsonb not null default '[]'::jsonb;
+
+-- Lezioni degli esami (2026-12): ogni lezione è un argomento dell'esame (phase 'studio')
+-- con numero, modulo e file; done = seguita, reviewed = ripassata.
+-- Paniere e test arrivano come argomenti di 'preparazione' con lesson_file.
+-- exam_folder = nome della cartella dell'esame sul Mac; exam_lesson_min = minuti per lezione.
+alter table milestones add column if not exists lesson_no int;
+alter table milestones add column if not exists lesson_module text;
+alter table milestones add column if not exists lesson_file text;
+alter table milestones add column if not exists reviewed boolean not null default false;
+alter table milestones add column if not exists reviewed_at timestamptz;
+alter table milestones add column if not exists exam_folder text;
+alter table milestones add column if not exists exam_lesson_min int;
