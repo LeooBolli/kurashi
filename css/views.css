@@ -223,3 +223,38 @@ ul:is(.fin-groups), .fin-table ul, .fin-manage ul { list-style: none; margin: 0;
 .study-timer .link-sel { flex: 1 1 200px; min-width: 0; margin: 0; }
 .study-timer .result { margin: 0; }
 .focus-layout.idle { grid-template-columns: minmax(0, 1fr); }
+
+/* ---------- Lettura: copertina scelta a mano ---------- */
+.cover-edit { display: flex; gap: 14px; align-items: flex-start; }
+.cover-prev { flex: none; line-height: 0; }
+.cover-ctl { flex: 1; min-width: 0; display: grid; gap: 8px; justify-items: start; }
+.cover-ctl input[type=url] { width: 100%; }
+.cover-file { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.cover-file:focus-within { box-shadow: 0 0 0 3px var(--ring, rgba(0,0,0,.2)); }
+
+/* ---------- Studio: storico e diario ---------- */
+.study-periods { display: flex; width: 100%; margin-bottom: 14px; }
+.study-periods button { flex: 1; }
+.study-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; margin-bottom: 14px; }
+@media (min-width: 560px) { .study-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.study-stats > div { display: grid; gap: 2px; }
+.study-stats b { font: 700 20px var(--display); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.study-stats b small { font-size: 14px; font-weight: 600; color: var(--ink-3); }
+.study-stats span { font-size: 12px; color: var(--ink-3); }
+.study-subj { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.study-subj li { display: grid; gap: 5px; }
+.study-cap { margin-top: 8px; }
+.diary-day + .diary-day { margin-top: 12px; }
+.diary-day h3 { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--ink-2); margin-bottom: 2px; }
+.diary-day h3 small { color: var(--ink-3); font-weight: 600; }
+.study-diary { list-style: none; margin: 0; padding: 0; }
+.study-diary li { display: flex; align-items: center; gap: 10px; min-height: 48px; border-top: 1px solid var(--line); }
+.study-diary li:first-child { border-top: 0; }
+.study-diary li.off { opacity: .6; }
+.study-diary .study-t small { white-space: normal; }
+.diary-ico { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--chip); color: var(--ink-2); }
+.study-diary + .btn, .diary-day + .btn { margin-top: 10px; }
+.study-sub { margin-top: 18px; }
+.study-note-form { display: flex; gap: 8px; margin-top: 8px; }
+.study-note-form input { flex: 1; min-width: 0; }
+.study-note-saved { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; color: var(--ink-2); }

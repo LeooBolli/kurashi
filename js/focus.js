@@ -27,6 +27,8 @@ const Focus = {
   result: null,       // esito dell'ultima sessione, mostrato finché non ne avvii un'altra
   timer: null,
   wake: null,
+  period: "week",     // periodo dello storico: week | month | year
+  diaryN: 12,         // sessioni mostrate nel diario (cresce con «Mostra altre»)
 
   // Se uscire dall'app interrompe la sessione (di default sì; disattivabile dalle impostazioni)
   strict() { return Store.cfg().focusStrict !== false; },
@@ -154,12 +156,12 @@ const Focus = {
     const base = { started_at: new Date(run.startedAt).toISOString(), duration_min: run.durationMin, goal_id: goalId, habit_id: habitId, milestone_id: milestoneId, label: null };
 
     if (success) {
-      Store.insert("focus_sessions", { ...base, completed: true });
+      const row = Store.insert("focus_sessions", { ...base, completed: true });
       const habit = habitId && Store.d.habits.find((h) => h.id === habitId);
       if (habit && habit.kind === "qty" && (habit.unit || "").toLowerCase().startsWith("min")) {
         Store.setLog(habit.id, U.today(), Calc.value(habit, U.today()) + run.durationMin);
       }
-      this.result = { ok: true, minutes: run.durationMin };
+      this.result = { ok: true, minutes: run.durationMin, id: row && row.id };
       if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
     } else if (elapsed >= 15) {
       Store.insert("focus_sessions", { ...base, completed: false });
@@ -218,7 +220,7 @@ const Focus = {
   },
 
   // ---------- pagina del singolo esame (#/focus/<id>) ----------
-  TABS: [["over", "Panoramica"], ["topics", "Argomenti"], ["slots", "Sessioni"]],
+  TABS: [["over", "Panoramica"], ["topics", "Argomenti"], ["slots", "Orari"], ["log", "Diario"]],
   examPage(el, m) {
     // non cancello una riga che stai scrivendo se arriva un aggiornamento di fondo
     const a = document.activeElement;
@@ -261,6 +263,25 @@ const Focus = {
       </form>`;
   },
 
+  // Diario dell'esame: quanto, quando e cosa hai studiato
+  logPane(m) {
+    const mine = (s) => s.milestone_id === m.id, today = U.today();
+    const list = Store.d.focus_sessions.filter(mine).sort((a, b) => b.started_at.localeCompare(a.started_at));
+    const done = list.filter((s) => s.completed), first = done.length ? U.dateOf(done[done.length - 1].started_at) : null;
+    const st = Calc.studyStats(first || today, today, today, mine);
+    const weeks = first ? Math.max(1, (U.diffDays(first, today) + 1) / 7) : 1;
+    return `<div class="study-stats">
+        <div><b>${U.fmtMin(st.total)}</b><span>${done.length} ${done.length === 1 ? "sessione" : "sessioni"}</span></div>
+        <div><b>${U.fmtMin(st.total / weeks)}</b><span>a settimana in media</span></div>
+        <div><b>${done.length ? U.esc(this.dayName(U.dateOf(done[0].started_at))) : "–"}</b><span>ultima volta</span></div>
+        <div><b>${st.streak}</b><span>${st.streak === 1 ? "giorno" : "giorni"} di fila</span></div>
+      </div>
+      <h3 class="mini-h study-sub">Ultimi 30 giorni</h3>
+      ${this.trendHTML(30, mine)}
+      <div class="block-head study-sub"><h3 class="mini-h">Sessioni</h3><button class="btn ghost sm" data-act="study-log" data-id="${U.esc(m.id)}">${Icon.svg("plus", 14)} Registra</button></div>
+      ${this.diaryHTML(list, "Nessuna sessione per questo esame. Avvia il timer o registra a mano quello che hai già studiato.")}`;
+  },
+
   // Esame indipendente: nessun obiettivo, gli argomenti si aggiungono poi nella sua scheda
   async newExam() {
     let form = null;
@@ -282,14 +303,14 @@ const Focus = {
   },
 
   // ---------- vista ----------
-  linkOptions() {
+  linkOptions(sel = this.link) {
     const goals = Calc.activeGoals();
     const habits = Calc.activeHabits().filter((h) => h.kind === "qty" && (h.unit || "").toLowerCase().startsWith("min"));
     const exams = Calc.exams();
     return `<option value="">Nessun collegamento</option>
-      ${goals.length ? `<optgroup label="Obiettivo">${goals.map((g) => `<option value="g:${g.id}" ${this.link === "g:" + g.id ? "selected" : ""}>${U.esc(g.title)}</option>`).join("")}</optgroup>` : ""}
-      ${exams.length ? `<optgroup label="Esame">${exams.map((m) => `<option value="m:${m.id}" ${this.link === "m:" + m.id ? "selected" : ""}>${U.esc(m.title)}</option>`).join("")}</optgroup>` : ""}
-      ${habits.length ? `<optgroup label="Abitudine (aggiunge i minuti)">${habits.map((h) => `<option value="h:${h.id}" ${this.link === "h:" + h.id ? "selected" : ""}>${U.esc(h.name)}</option>`).join("")}</optgroup>` : ""}`;
+      ${goals.length ? `<optgroup label="Obiettivo">${goals.map((g) => `<option value="g:${g.id}" ${sel === "g:" + g.id ? "selected" : ""}>${U.esc(g.title)}</option>`).join("")}</optgroup>` : ""}
+      ${exams.length ? `<optgroup label="Esame">${exams.map((m) => `<option value="m:${m.id}" ${sel === "m:" + m.id ? "selected" : ""}>${U.esc(m.title)}</option>`).join("")}</optgroup>` : ""}
+      ${habits.length ? `<optgroup label="Abitudine (aggiunge i minuti)">${habits.map((h) => `<option value="h:${h.id}" ${sel === "h:" + h.id ? "selected" : ""}>${U.esc(h.name)}</option>`).join("")}</optgroup>` : ""}`;
   },
 
   // Nome di ciò a cui è collegata una sessione (obiettivo, esame o abitudine)
@@ -299,9 +320,139 @@ const Focus = {
     return g ? g.title : m ? m.title : h ? h.name : "";
   },
 
+  // "m:<id>" ↔ campi della sessione
+  linkFields(link) { const [t, id] = (link || "").split(":"); return { goal_id: t === "g" ? id : null, milestone_id: t === "m" ? id : null, habit_id: t === "h" ? id : null }; },
+  linkOf(s) { return s.milestone_id ? "m:" + s.milestone_id : s.goal_id ? "g:" + s.goal_id : s.habit_id ? "h:" + s.habit_id : ""; },
+
+  // ---------- storico ----------
+  PERIODS: [["week", "7 giorni", 7], ["month", "30 giorni", 30], ["year", "12 mesi", 365]],
+  dayName(d) { const t = U.today(); return d === t ? "Oggi" : d === U.addDays(t, -1) ? "Ieri" : `${U.DOW_NAMES[U.dow(d) % 7]} ${U.fmtShort(d)}`; },
+
+  // Diario: sessioni raggruppate per giorno, con nota e modifica
+  diaryHTML(list, empty) {
+    if (!list.length) return `<p class="muted small">${empty}</p>`;
+    const shown = list.slice(0, this.diaryN), days = [];
+    for (const s of shown) { const d = U.dateOf(s.started_at); if (!days.length || days[days.length - 1].d !== d) days.push({ d, items: [] }); days[days.length - 1].items.push(s); }
+    return `${days.map(({ d, items }) => `<div class="diary-day"><h3><span>${U.esc(this.dayName(d))}</span><small>${U.fmtMin(U.sum(items.filter((s) => s.completed).map((s) => s.duration_min)))}</small></h3>
+      <ul class="study-diary">${items.map((s) => { const name = this.linkName(s); return `<li class="${s.completed ? "" : "off"}">
+        <span class="diary-ico">${Icon.svg(s.completed ? "check" : "x", 14)}</span>
+        <span class="study-t"><b>${U.fmtTime(s.started_at)} · ${U.fmtMin(s.duration_min)}${name ? ` · ${U.esc(name)}` : ""}</b>${s.label || !s.completed ? `<small>${s.label ? U.esc(s.label) : ""}${s.label && !s.completed ? " · " : ""}${s.completed ? "" : "interrotta"}</small>` : ""}</span>
+        <button class="icon-btn sm hit" data-act="study-log-edit" data-id="${U.esc(s.id)}" aria-label="Modifica la sessione delle ${U.fmtTime(s.started_at)}">${Icon.svg("edit", 16)}</button></li>`; }).join("")}</ul></div>`).join("")}
+      ${list.length > shown.length ? `<button class="btn ghost sm" data-act="study-more">Mostra altre (${list.length - shown.length})</button>` : ""}`;
+  },
+
+  // Andamento del periodo: colonne per giorno (7/30) o per mese (12 mesi)
+  trendHTML(n, filter = null) {
+    const today = U.today(), by = Calc.studyByDay(filter);
+    let data, aria;
+    if (n > 31) {
+      const first = U.addMonths(today.slice(0, 8) + "01", -11);
+      data = [];
+      for (let i = 0; i < 12; i++) {
+        const start = U.addMonths(first, i), end = U.addDays(U.addMonths(start, 1), -1);
+        const min = U.sum(Object.keys(by).filter((d) => d >= start && d <= end).map((d) => by[d]));
+        data.push({ label: U.MONTHS[U.parse(start).getMonth()], v: Math.round(min / 6) / 10, tip: `${U.MONTHS_LONG[U.parse(start).getMonth()]}: ${U.fmtMin(min)}`, color: i === 11 ? "var(--orange-500)" : null });
+      }
+      aria = `Ore di studio per mese: ${data.map((x) => `${x.label} ${U.num(x.v)}`).join(", ")}`;
+      return Charts.cols({ data, h: 130, unit: " h", aria });
+    }
+    data = U.range(U.addDays(today, -(n - 1)), today).map((d) => ({ label: n === 7 ? U.DOW_SHORT[U.dow(d) - 1] : String(U.parse(d).getDate()), v: by[d] || 0, tip: `${U.fmtShort(d)}: ${U.fmtMin(by[d] || 0)}`, color: d === today ? "var(--orange-500)" : null }));
+    aria = `Minuti di studio al giorno: ${data.map((x) => `${x.label} ${Math.round(x.v)}`).join(", ")}`;
+    return Charts.cols({ data, h: 130, labelEvery: n === 7 ? 1 : 5, aria });
+  },
+
+  historyHTML() {
+    const today = U.today(), n = (this.PERIODS.find((p) => p[0] === this.period) || this.PERIODS[0])[2];
+    const from = U.addDays(today, -(n - 1)), st = Calc.studyStats(from, today);
+    const sessions = Store.d.focus_sessions.filter((s) => U.dateOf(s.started_at) >= from && U.dateOf(s.started_at) <= today);
+    // Per materia: esame, obiettivo o abitudine a cui hai dedicato il tempo
+    const groups = new Map();
+    for (const s of sessions.filter((x) => x.completed)) {
+      const k = this.linkOf(s), g = groups.get(k) || { name: this.linkName(s) || "Senza collegamento", min: 0, n: 0 };
+      g.min += Number(s.duration_min) || 0; g.n++; groups.set(k, g);
+    }
+    const rows = [...groups.values()].sort((a, b) => b.min - a.min), max = rows.length ? rows[0].min : 0;
+    // Mappa delle ultime 15 settimane: casella piena = obiettivo giornaliero raggiunto
+    const by = Calc.studyByDay(), daily = Math.max(5, (Store.cfg().focusWeeklyMin || 0) / 7) || 60, cells = {};
+    U.range(U.addDays(today, -15 * 7), today).forEach((d) => { cells[d] = (by[d] || 0) / daily; });
+    const list = [...sessions].sort((a, b) => b.started_at.localeCompare(a.started_at));
+    return `<section class="card study-hist">
+        <div class="block-head"><h2 class="h3">Il tuo studio</h2></div>
+        <div class="seg study-periods">${this.PERIODS.map(([k, l]) => `<button class="${this.period === k ? "on" : ""}" data-act="study-period" data-id="${k}" aria-pressed="${this.period === k}">${l}</button>`).join("")}</div>
+        <div class="study-stats">
+          <div><b>${U.fmtMin(st.total)}</b><span>in totale</span></div>
+          <div><b>${st.activeDays}<small>/${st.days}</small></b><span>giorni di studio</span></div>
+          <div><b>${U.fmtMin(st.avg)}</b><span>media nei giorni studiati</span></div>
+          <div><b>${st.streak}</b><span>${st.streak === 1 ? "giorno" : "giorni"} di fila${st.best > st.streak ? ` · record ${st.best}` : st.best && st.best === st.streak ? " · record!" : ""}</span></div>
+        </div>
+        ${this.trendHTML(n)}
+      </section>
+      <section class="card">
+        <div class="block-head"><h2 class="h3">Per materia</h2><span class="muted small">${this.PERIODS.find((p) => p[0] === this.period)[1]}</span></div>
+        ${rows.length ? `<ul class="study-subj">${rows.map((r) => `<li><span class="study-t"><b>${U.esc(r.name)}</b><small>${U.fmtMin(r.min)} · ${r.n} ${r.n === 1 ? "sessione" : "sessioni"} · ${Math.round((r.min / st.total) * 100) || 0}%</small></span>${Charts.bar({ value: max ? (r.min / max) * 100 : 0, color: "var(--blue-500)", h: 6 })}</li>`).join("")}</ul>`
+          : `<p class="muted small">Ancora nessuna sessione in questo periodo.</p>`}
+      </section>
+      <section class="card">
+        <div class="block-head"><h2 class="h3">Costanza</h2><span class="muted small">ultime 15 settimane</span></div>
+        ${Charts.heat({ cells, weeks: 15, name: "Studio" })}
+        <p class="muted small study-cap">Ogni casella è un giorno: è piena quando arrivi a ${U.fmtMin(daily)}, cioè l'obiettivo della settimana diviso per sette.</p>
+      </section>
+      <section class="card">
+        <div class="block-head"><h2 class="h3">Diario</h2><button class="btn ghost sm" data-act="study-log">${Icon.svg("plus", 14)} Registra</button></div>
+        ${this.diaryHTML(list, "Nessuna sessione in questo periodo. Usa il timer, oppure registra a mano il tempo che hai già studiato.")}
+      </section>`;
+  },
+
+  // Registra a mano (o modifica) una sessione: data, ora, durata, a cosa era dedicata, nota
+  openSession(id = null, preset = "") {
+    const s = id ? Store.d.focus_sessions.find((x) => x.id === id) : null;
+    if (id && !s) return;
+    const back = new Date(Date.now() - 60 * 60000);
+    const date = s ? U.dateOf(s.started_at) : U.today(), time = s ? U.fmtTime(s.started_at) : `${U.pad(back.getHours())}:${U.pad(back.getMinutes())}`;
+    Sheet.open({
+      title: s ? "Modifica la sessione" : "Registra lo studio",
+      body: `<form class="form" id="study-log-form">
+        ${s ? "" : `<p class="muted small">Per il tempo studiato senza timer: in biblioteca, a lezione, sui libri.</p>`}
+        <div class="row2"><label>Giorno<input type="date" name="date" value="${date}" max="${U.today()}" required></label>
+        <label>Ora di inizio<input type="time" name="time" value="${time}" required></label></div>
+        <label>Minuti<input type="number" name="min" min="1" max="720" step="1" value="${s ? Number(s.duration_min) : 60}" inputmode="numeric" required></label>
+        <label>Dedicata a<select name="link">${this.linkOptions(s ? this.linkOf(s) : preset)}</select></label>
+        <label>Cosa hai studiato<textarea name="note" rows="2" maxlength="300" placeholder="Es. capitolo 4, esercizi sulle derivate">${U.esc((s && s.label) || "")}</textarea></label>
+        ${s ? `<label class="check"><input type="checkbox" name="completed" ${s.completed ? "checked" : ""}><span><b>Completata</b><small>Solo le sessioni completate contano nelle ore studiate.</small></span></label>` : ""}
+        <button class="btn primary wide" type="submit">${s ? "Salva" : "Registra"}</button>
+        ${s ? `<button class="btn ghost danger wide" type="button" data-act="study-log-del" data-id="${U.esc(s.id)}">Elimina la sessione</button>` : ""}
+      </form>`,
+      onMount: (root) => {
+        const form = root.querySelector("form");
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const f = new FormData(form), min = Math.round(Number(f.get("min")) || 0), d = String(f.get("date") || "");
+          if (!d || min < 1) return U.toast("Indica giorno e minuti");
+          if (d > U.today()) return U.toast("Non puoi registrare studio nel futuro");
+          const started = new Date(`${d}T${f.get("time") || "12:00"}`);
+          if (isNaN(started)) return U.toast("Ora non valida");
+          const row = { started_at: started.toISOString(), duration_min: min, label: String(f.get("note") || "").trim() || null, ...this.linkFields(f.get("link")) };
+          if (s) Store.update("focus_sessions", s.id, { ...row, completed: f.get("completed") === "on" });
+          else {
+            Store.insert("focus_sessions", { ...row, completed: true });
+            const habit = row.habit_id && Store.d.habits.find((h) => h.id === row.habit_id);
+            if (habit && habit.kind === "qty" && (habit.unit || "").toLowerCase().startsWith("min")) Store.setLog(habit.id, d, Calc.value(habit, d) + min);
+          }
+          Sheet.close();
+          U.toast(s ? "Sessione aggiornata" : `${U.fmtMin(min)} registrati`);
+        });
+      }
+    });
+  },
+
   resultHTML() {
     const r = this.result;
-    if (r.ok) return `<div class="result ok"><b>Sessione completata</b><span>${U.fmtMin(r.minutes)} di concentrazione registrati.</span></div>`;
+    if (r.ok) {
+      const s = r.id && Store.d.focus_sessions.find((x) => x.id === r.id);
+      return `<div class="result ok"><b>Sessione completata</b><span>${U.fmtMin(r.minutes)} di concentrazione registrati.</span>
+        ${s ? (s.label ? `<span class="study-note-saved">${Icon.svg("check", 14)} «${U.esc(s.label)}»</span>`
+          : `<form class="study-note-form" data-act-submit="focus-note" data-id="${U.esc(s.id)}"><input name="note" maxlength="300" autocomplete="off" placeholder="Cosa hai studiato? (facoltativo)" aria-label="Cosa hai studiato in questa sessione"><button class="btn ghost sm" type="submit">Salva</button></form>`) : ""}</div>`;
+    }
     return `<div class="result bad"><b>Sessione interrotta</b><span>${r.reason === "left" ? "Sei uscito dall'app per più di 10 secondi." : "Hai interrotto il timer."} La sessione resta nello storico come non completata.</span></div>`;
   },
 
@@ -313,18 +464,11 @@ const Focus = {
     const cfg = Store.cfg();
     const weekMin = Calc.focusMinutes(U.mondayOf(today), today);
     const todayMin = Calc.focusMinutes(today, today);
-    const todaySessions = Store.d.focus_sessions.filter((s) => U.dateOf(s.started_at) === today)
-      .sort((a, b) => b.started_at.localeCompare(a.started_at));
-    const doneToday = todaySessions.filter((s) => s.completed).length;
+    const doneToday = Store.d.focus_sessions.filter((s) => s.completed && U.dateOf(s.started_at) === today).length;
     const running = !!this.run;
     const p = running ? U.clamp(this.elapsedSec() / (this.run.durationMin * 60), 0, 1) : 0;
     const remaining = running ? this.run.durationMin * 60 - this.elapsedSec() : this.minutes * 60;
     const rs = Math.ceil(remaining);
-    // Ultimi 7 giorni, per il grafico a colonne accanto al timer
-    const week = U.range(U.addDays(today, -6), today).map((d) => {
-      const m = Calc.focusMinutes(d, d);
-      return { label: U.DOW_SHORT[U.dow(d) - 1], v: m, tip: `${U.fmtShort(d)}: ${U.fmtMin(m)}`, color: d === today ? "var(--orange-500)" : null };
-    });
     const goalPct = cfg.focusWeeklyMin ? Math.round((weekMin / cfg.focusWeeklyMin) * 100) : 0;
     const runLink = running ? this.linkName({ goal_id: (this.run.link || "").startsWith("g:") ? this.run.link.slice(2) : null,
       milestone_id: (this.run.link || "").startsWith("m:") ? this.run.link.slice(2) : null,
@@ -333,7 +477,10 @@ const Focus = {
     el.innerHTML = `
       <div class="page-head">
         <div><p class="eyebrow">Studio</p><h1 class="title">Verso gli <em>esami</em></h1></div>
-        <button class="btn ghost" data-act="exam-new">${Icon.svg("plus", 16)}<span>Nuovo esame</span></button>
+        <div class="btn-row nowrap">
+          <button class="btn ghost" data-act="study-log">${Icon.svg("edit", 16)}<span>Registra</span></button>
+          <button class="btn ghost" data-act="exam-new">${Icon.svg("plus", 16)}<span>Nuovo esame</span></button>
+        </div>
       </div>
       ${running ? "" : `<section class="card study-timer" aria-label="Timer">
         ${this.result ? this.resultHTML() : ""}
@@ -383,17 +530,7 @@ const Focus = {
             ${Charts.bar({ value: goalPct, color: "var(--blue-500)", h: 8 })}
             <p class="muted small focus-goal-note">${U.fmtMin(weekMin)} su ${U.fmtMin(cfg.focusWeeklyMin)} · si cambia in <button class="link" data-act="go" data-id="settings">Impostazioni</button></p>
           </section>
-          <section class="card">
-            <div class="block-head"><h2 class="h3">Ultimi 7 giorni</h2><span class="muted small">minuti al giorno</span></div>
-            ${Charts.cols({ data: week, h: 130, aria: `Minuti di focus negli ultimi 7 giorni: ${week.map((w) => `${w.label} ${Math.round(w.v)}`).join(", ")}` })}
-          </section>
-          <section class="card">
-            <div class="block-head"><h2 class="h3">Sessioni di oggi</h2>${todaySessions.length ? `<span class="muted small">${todaySessions.length}</span>` : ""}</div>
-            ${todaySessions.length ? `<ul class="linked">${todaySessions.map((s) => {
-              const name = this.linkName(s);
-              return `<li>${Icon.svg(s.completed ? "check" : "x", 16)}<span>${U.fmtTime(s.started_at)} · ${U.fmtMin(s.duration_min)}${name ? ` · ${U.esc(name)}` : ""}<small class="muted"> · ${s.completed ? "completata" : "interrotta"}</small></span></li>`;
-            }).join("")}</ul>` : `<p class="muted small">Ancora nessuna sessione oggi: scegli la durata e avvia.</p>`}
-          </section>
+          ${this.historyHTML()}
         </div>
       </div>
       ${running ? this.boardHTML(true) : ""}
@@ -428,6 +565,20 @@ Actions["study-slot-add"] = (form) => {
 Actions["study-slot-del"] = (el) => {
   const m = Store.d.milestones.find((x) => x.id === el.dataset.id);
   if (m) Store.update("milestones", m.id, { exam_slots: (m.exam_slots || []).filter((s) => s.id !== el.dataset.slot) });
+};
+Actions["study-period"] = (el) => { Focus.period = el.dataset.id; Focus.diaryN = 12; App.render(); };
+Actions["study-more"] = () => { Focus.diaryN += 20; App.render(); };
+Actions["study-log"] = (el) => Focus.openSession(null, el.dataset.id ? "m:" + el.dataset.id : Focus.link);
+Actions["study-log-edit"] = (el) => Focus.openSession(el.dataset.id);
+Actions["study-log-del"] = async (el) => {
+  const s = Store.d.focus_sessions.find((x) => x.id === el.dataset.id);
+  if (!s || !await UI.confirm({ title: "Eliminare la sessione?", text: `${U.fmtMin(s.duration_min)} del ${U.fmtShort(U.dateOf(s.started_at))} non conteranno più.`, confirmLabel: "Elimina", danger: true })) return;
+  Store.remove("focus_sessions", s.id);
+  Sheet.close();
+};
+Actions["focus-note"] = (form) => {
+  const note = String(new FormData(form).get("note") || "").trim();
+  if (note) Store.update("focus_sessions", form.dataset.id, { label: note });
 };
 Actions["focus-lock"] = () => Focus.lockNow();
 Actions["focus-lock-cancel"] = () => Focus.cancelLock();

@@ -32,7 +32,7 @@
         const { r, books, fixed } = this.pick(o);
         if (!r) return { html: head("book", "Sto leggendo", "Nessun libro in corso") + `<div class="d-wb">${empty("Aggiungi il libro che stai leggendo e segna le pagine.", cta("Libro", "book-add"))}</div>` };
         const p = r.pages ? U.clamp(Math.round(((r.current_page || 0) / r.pages) * 100), 0, 100) : null;
-        const url = r.cover ? U.safeUrl(r.cover) : "";
+        const url = r.cover ? Reading.coverSrc(r.cover) : "";
         const cover = url ? `<div class="d-cover img"><img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span>${esc(r.title)}</span></div>` : `<div class="d-cover"><span>${esc(r.title)}</span></div>`;
         const sub = p == null ? esc(r.author || "") : `${p}%${!fixed && books.length > 1 ? ` · altri ${books.length - 1} in corso` : ""}`;
         return { html: head("book", "Sto leggendo", sub, this.plus(r, sz !== "mv")) + `<div class="d-wb"><div class="d-book ${sz === "mv" ? "col" : ""}">${cover}<div class="d-info"><b>${esc(r.title)}</b><span class="d-muted">${esc(r.author || "Autore sconosciuto")}</span>${p != null ? `${track(p)}<span class="d-cap tnum">Pagina ${r.current_page || 0} di ${r.pages}</span>` : `<span class="d-cap">Pagine totali da aggiungere</span>`}</div></div></div>` };

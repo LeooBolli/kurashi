@@ -403,6 +403,33 @@ const Calc = {
     return U.sum(this.focusDone().filter((s) => { const d = U.dateOf(s.started_at); return d >= from && d <= to; }).map((s) => s.duration_min));
   },
 
+  // Minuti di studio per giorno ({ "2026-12-01": 75, … }); filtro facoltativo sulle sessioni (es. un solo esame)
+  studyByDay(filter = null) {
+    const out = {};
+    for (const s of this.focusDone()) {
+      if (filter && !filter(s)) continue;
+      const d = U.dateOf(s.started_at);
+      out[d] = (out[d] || 0) + (Number(s.duration_min) || 0);
+    }
+    return out;
+  },
+
+  // Riepilogo di un periodo: totale, giorni con studio, media nei giorni studiati,
+  // giorni di fila fino a oggi (vale anche se oggi non hai ancora studiato) e record di sempre
+  studyStats(from, to, today = U.today(), filter = null) {
+    const by = this.studyByDay(filter);
+    const days = U.range(from, to), active = days.filter((d) => by[d] > 0);
+    const total = U.sum(active.map((d) => by[d]));
+    let streak = 0, d = by[today] > 0 ? today : U.addDays(today, -1);
+    while (by[d] > 0) { streak++; d = U.addDays(d, -1); }
+    let best = 0, run = 0, prev = null;
+    for (const x of Object.keys(by).filter((k) => by[k] > 0).sort()) {
+      run = prev && U.addDays(prev, 1) === x ? run + 1 : 1;
+      best = Math.max(best, run); prev = x;
+    }
+    return { total, days: days.length, activeDays: active.length, avg: active.length ? total / active.length : 0, streak, best };
+  },
+
   // ---------- Benessere ----------
   moodByDay(from, to, field) {
     const map = {};

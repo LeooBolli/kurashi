@@ -72,3 +72,25 @@ describe("sessioni pianificate", () => {
     assert.deepEqual([...C.slotsOn(MON).map((s) => s.done)], [true, true]);
   });
 });
+
+describe("storico dello studio", () => {
+  test("totale, giorni studiati, media, giorni di fila e record", () => {
+    exam({ id: "a" });
+    ["2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04"].forEach((d) => study("a", 30, d));   // record: 4 di fila
+    study("a", 60, "2026-10-30"); study("a", 30, "2026-10-31"); study("a", 30, "2026-10-31");      // fino a ieri
+    S.d.focus_sessions.push({ id: "x", milestone_id: "a", completed: false, duration_min: 90, started_at: "2026-10-29T12:00:00" });
+    const st = C.studyStats("2026-10-26", DAY, DAY);
+    assert.equal(st.total, 120);
+    assert.equal(st.activeDays, 2);
+    assert.equal(st.days, 7);
+    assert.equal(st.avg, 60);
+    assert.equal(st.streak, 2);   // oggi non ancora studiato: la serie arriva a ieri
+    assert.equal(st.best, 4);
+  });
+  test("filtro su un solo esame", () => {
+    exam({ id: "a" }); exam({ id: "b" });
+    study("a", 40, DAY); study("b", 25, DAY);
+    assert.equal(C.studyStats(DAY, DAY, DAY, (s) => s.milestone_id === "b").total, 25);
+    assert.equal(C.studyByDay()[DAY], 65);
+  });
+});

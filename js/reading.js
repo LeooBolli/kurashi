@@ -22,12 +22,64 @@ const Reading = {
   // Niente onerror inline: ci pensa il gestore delegato in ui.js (img[data-fallback]).
   cover(r, cls = "") {
     const book = r.kind === "book" ? "book" : "";
-    const src = U.safeUrl(r.cover);
+    const src = this.coverSrc(r.cover);
     const ph = `cover ph ${book} ${cls}`.replace(/\s+/g, " ").trim();
     const style = `style="--h:${this.hue(r.title)}"`;
     return src
       ? `<img class="cover ${book} ${cls}" src="${U.esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback="${ph}" data-initials="${U.esc(this.initials(r.title))}" ${style}>`
       : `<i class="${ph}" ${style} aria-hidden="true">${U.esc(this.initials(r.title))}</i>`;
+  },
+
+  // Copertina valida: un link http(s) oppure una foto caricata a mano (immagine ridotta, salvata nel campo stesso)
+  coverSrc(c) {
+    const s = String(c || "");
+    if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) return s;
+    return U.safeUrl(s);
+  },
+
+  // Riduce la foto scelta a una copertina leggera (max 320×480, JPEG): resta pochi KB e si salva col libro
+  async shrinkImage(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+      const k = Math.min(1, 320 / img.naturalWidth, 480 / img.naturalHeight);
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL("image/jpeg", 0.82);
+    } finally { URL.revokeObjectURL(url); }
+  },
+
+  // Campo copertina: anteprima, foto dal dispositivo, oppure link di un'immagine
+  coverFieldHTML(cover, title) {
+    return `<div class="field cover-field"><span class="lbl">Copertina</span>
+      <div class="cover-edit">
+        <span class="cover-prev">${this.cover({ kind: "book", cover, title }, "lg")}</span>
+        <div class="cover-ctl">
+          <label class="btn ghost sm cover-file">${Icon.svg("plus", 14)} Carica una foto<input type="file" accept="image/*" class="sr"></label>
+          <input name="cover_url" type="url" inputmode="url" autocomplete="off" placeholder="oppure incolla il link dell'immagine" value="${U.esc(cover && !cover.startsWith("data:") ? cover : "")}">
+          <button type="button" class="btn ghost sm cover-clear" ${cover ? "" : "hidden"}>Togli la copertina</button>
+        </div>
+      </div></div>`;
+  },
+
+  // Collega il campo copertina; restituisce una funzione che dà la copertina scelta
+  bindCover(form, initial) {
+    let cover = this.coverSrc(initial) || "";
+    const box = form.querySelector(".cover-field"), prev = box.querySelector(".cover-prev"), url = box.querySelector("[name=cover_url]"), clear = box.querySelector(".cover-clear");
+    const title = () => (form.querySelector("[name=title]") || {}).value || "";
+    const paint = () => { prev.innerHTML = this.cover({ kind: "book", cover, title: title() }, "lg"); clear.hidden = !cover; };
+    box.querySelector("input[type=file]").addEventListener("change", async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try { cover = await this.shrinkImage(f); url.value = ""; paint(); } catch { U.toast("Non riesco a leggere questa immagine"); }
+      e.target.value = "";
+    });
+    url.addEventListener("input", () => { const v = U.safeUrl(url.value.trim()); if (v || !url.value.trim()) { cover = v; paint(); } });
+    clear.addEventListener("click", () => { cover = ""; url.value = ""; paint(); });
+    return () => cover || null;
   },
 
   pct(r) { return r.pages ? U.clamp(Math.round((r.current_page / r.pages) * 100), 0, 100) : null; },
@@ -50,6 +102,7 @@ const Reading = {
       ${compact ? "" : `<div class="read-act">
         ${r.status === "todo" ? `<button class="btn ghost sm" data-act="read-status" data-id="${r.id}" data-value="reading">Inizia</button>` : ""}
         ${r.status !== "done" ? `<button class="btn ghost sm" data-act="read-status" data-id="${r.id}" data-value="done">${Icon.svg("check", 14)} ${isBook ? "Finito" : "Letto"}</button>` : `<button class="btn ghost sm" data-act="read-status" data-id="${r.id}" data-value="todo">Rimetti in coda</button>`}
+        <button class="icon-btn sm hit" data-act="read-edit" data-id="${U.esc(r.id)}" aria-label="Modifica «${U.esc(r.title)}»">${Icon.svg("edit", 16)}</button>
         <button class="icon-btn sm hit" data-act="read-delete" data-id="${U.esc(r.id)}" aria-label="Rimuovi «${U.esc(r.title)}» dalla lista">${Icon.svg("x", 16)}</button>
       </div>`}
     </div>`;
@@ -67,7 +120,8 @@ const Reading = {
           : `<p class="muted small">Aggiungi il numero di pagine per vedere l'avanzamento.</p>`}
         <div class="btn-row">
           <button class="btn ghost sm" data-act="book-plus" data-id="${r.id}" data-n="10">+10 pag.</button>
-          <button class="btn ghost sm" data-act="book-page" data-id="${r.id}">${Icon.svg("edit", 14)} Pagina</button>
+          <button class="btn ghost sm" data-act="book-page" data-id="${r.id}">Pagina</button>
+          <button class="btn ghost sm" data-act="read-edit" data-id="${r.id}">${Icon.svg("edit", 14)} Modifica</button>
           <button class="btn primary sm" data-act="read-status" data-id="${r.id}" data-value="done">${Icon.svg("check", 14)} Finito</button>
         </div>
       </div>
@@ -259,11 +313,9 @@ const Reading = {
     this.draft.pick = b;
     Sheet.setBody(`<form class="form" id="book-form">
       ${msg ? `<p class="muted small">${msg}</p>` : ""}
-      <div class="book-pick">${U.safeUrl(b.cover) ? this.cover({ kind: "book", cover: b.cover, title: b.title }, "lg") : ""}
-        <div class="form" style="flex:1">
-          <label>Titolo<input name="title" required maxlength="160" value="${U.esc(b.title)}"></label>
-          <label>Autore<input name="author" maxlength="120" value="${U.esc(b.author || "")}"></label>
-        </div></div>
+      <label>Titolo<input name="title" required maxlength="160" value="${U.esc(b.title)}"></label>
+      <label>Autore<input name="author" maxlength="120" value="${U.esc(b.author || "")}"></label>
+      ${this.coverFieldHTML(this.coverSrc(b.cover), b.title)}
       <div class="row2">
         <label>Pagine totali<input name="pages" type="number" min="1" max="5000" inputmode="numeric" value="${Number(b.pages) || ""}"></label>
         <label>A che pagina sei<input name="current" type="number" min="0" max="5000" inputmode="numeric" value="0"></label>
@@ -273,6 +325,7 @@ const Reading = {
     </form>`, "Il tuo libro");
     const form = Sheet.el.querySelector("#book-form");
     UI.wire(form);
+    const getCover = this.bindCover(form, b.cover);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       const f = new FormData(form);
@@ -284,7 +337,7 @@ const Reading = {
       Store.insert("reading_items", {
         source: gr ? "goodreads" : "manual", external_id: null, kind: "book",
         title: f.get("title").trim(), author: (f.get("author") || "").trim() || null, pages, current_page: status === "todo" ? 0 : current,
-        cover: U.safeUrl(b.cover) || null, url: gr || null, goodreads_url: gr || null, status, done_at: status === "done" ? new Date().toISOString() : null
+        cover: getCover(), url: gr || null, goodreads_url: gr || null, status, done_at: status === "done" ? new Date().toISOString() : null
       });
       Sheet.close();
       U.toast(status === "reading" ? "Buona lettura!" : "Libro aggiunto");
@@ -338,6 +391,38 @@ const Reading = {
     });
   },
 
+  // Modifica un libro già in lista: titolo, autore, pagine e copertina
+  openEdit(id) {
+    const r = Store.d.reading_items.find((x) => x.id === id);
+    if (!r) return;
+    const book = r.kind === "book";
+    Sheet.open({
+      title: book ? "Modifica il libro" : "Modifica il link",
+      body: `<form class="form" id="edit-form">
+        <label>Titolo<input name="title" required maxlength="160" value="${U.esc(r.title)}"></label>
+        ${book ? `<label>Autore<input name="author" maxlength="120" value="${U.esc(r.author || "")}"></label>
+        <div class="row2">
+          <label>A che pagina sei<input name="current" type="number" min="0" max="5000" inputmode="numeric" value="${Number(r.current_page) || 0}"></label>
+          <label>Pagine totali<input name="pages" type="number" min="1" max="5000" inputmode="numeric" value="${Number(r.pages) || ""}"></label>
+        </div>` : ""}
+        ${this.coverFieldHTML(this.coverSrc(r.cover), r.title)}
+        <button class="btn primary wide" type="submit">Salva</button></form>`,
+      onMount: (root) => {
+        const form = root.querySelector("form"), getCover = this.bindCover(form, r.cover);
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const f = new FormData(form), title = String(f.get("title") || "").trim();
+          if (!title) return U.toast("Scrivi il titolo");
+          const patch = { title, cover: getCover() };
+          if (book) Object.assign(patch, { author: String(f.get("author") || "").trim() || null, pages: Number(f.get("pages")) || null });
+          Store.update("reading_items", id, patch);
+          Sheet.close();
+          if (book && Number(f.get("current") || 0) !== (Number(r.current_page) || 0)) this.setPage(id, Number(f.get("current")) || 0);
+        });
+      }
+    });
+  },
+
   // Importa i nuovi bookmark da Raindrop tramite la Edge Function
   async sync() {
     if (this.syncing) return;
@@ -376,6 +461,7 @@ Actions["book-pick"] = (el) => { const b = Reading.draft && Reading.draft.result
 Actions["book-plus"] = (el) => { const r = Store.d.reading_items.find((x) => x.id === el.dataset.id); if (r) Reading.setPage(r.id, (r.current_page || 0) + Number(el.dataset.n || 10)); };
 Actions["book-page"] = (el) => Reading.openPage(el.dataset.id);
 Actions["read-sync"] = () => Reading.sync();
+Actions["read-edit"] = (el) => Reading.openEdit(el.dataset.id);
 Actions["read-status"] = (el) => {
   const v = el.dataset.value, r = Store.d.reading_items.find((x) => x.id === el.dataset.id);
   if (!r) return;
