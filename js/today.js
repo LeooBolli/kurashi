@@ -228,6 +228,7 @@ const Today = (() => {
       h += select("book", "Libro", [["", "Automatico (l'ultimo che hai aggiornato)"], ...books], o.book);
       if (!books.length) h += `<p class="d-note">Nessun libro in corso: aggiungine uno in Lettura.</p>`;
     }
+    if (t === "books") h += radios("which", "Libri da mostrare", [["", "Quelli che sto leggendo"], ["all", "Anche quelli da leggere"]], o.which || "");
     if (t === "exam") {
       const exams = Store.d.milestones.filter((x) => x.is_exam && (Calc.msPct(x) < 100 || x.id === o.exam))
         .sort((a, b) => (a.exam_date || "9999").localeCompare(b.exam_date || "9999"))
@@ -258,7 +259,7 @@ const Today = (() => {
         f.addEventListener("submit", (e) => e.preventDefault());
         f.addEventListener("change", () => {
           const fd = new FormData(f), o = {};
-          for (const k of ["tint", "area", "habit", "goal", "min", "tab", "finGroup", "book", "exam", "date"]) { const v = fd.get(k); if (v) o[k] = k === "min" ? Number(v) : v; }
+          for (const k of ["tint", "area", "habit", "goal", "min", "tab", "finGroup", "book", "exam", "date", "which"]) { const v = fd.get(k); if (v) o[k] = k === "min" ? Number(v) : v; }
           const label = String(fd.get("label") || "").trim().slice(0, 40);
           if (label) o.label = label;
           if (fd.get("yearly")) o.yearly = true;

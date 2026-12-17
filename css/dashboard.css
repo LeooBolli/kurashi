@@ -529,3 +529,18 @@
 .dash-sheet .d-check input { width: 20px; height: 20px; accent-color: var(--d-deep, #34689F); }
 
 .dash .d-w:not(.dragging) { -webkit-user-select: none; user-select: none; }
+
+/* ---------- I miei libri: tutti i libri in corso, ognuno con +10 pagine ---------- */
+.dash .d-books { list-style: none; margin: 0; padding: 0 2px 0 0; display: grid; gap: 10px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin; }
+.dash .d-bk { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.dash .d-bk .d-cover { width: 40px; padding: 5px; font-size: 7px; }
+.dash .d-bk .d-info { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.dash .d-bk .d-info b { display: block; font-size: 13px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash .d-bk .d-cap { font-size: 11px; -webkit-line-clamp: 1; }
+.dash .d-bk .d-btn { flex: none; padding: 0 12px; min-width: 44px; }
+/* verticale (stretto): bottone e copertina più piccoli, titolo su due righe */
+.dash .d-w[data-size="mv"] .d-bk, .dash .d-w[data-size="lv"] .d-bk { gap: 8px; }
+.dash .d-w[data-size="mv"] .d-bk .d-btn { padding: 0 8px; }
+.dash .d-w[data-size="mv"] .d-bk .d-cover { width: 30px; padding: 3px; font-size: 0; }
+.dash .d-w[data-size="mv"] .d-bk .d-info b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; }
+.dash .d-w[data-size="lh"] .d-books { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; align-content: start; }

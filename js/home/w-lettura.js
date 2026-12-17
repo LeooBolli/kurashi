@@ -38,6 +38,32 @@
         return { html: head("book", "Sto leggendo", sub, this.plus(r, sz !== "mv")) + `<div class="d-wb"><div class="d-book ${sz === "mv" ? "col" : ""}">${cover}<div class="d-info"><b>${esc(r.title)}</b><span class="d-muted">${esc(r.author || "Autore sconosciuto")}</span>${p != null ? `${track(p)}<span class="d-cap tnum">Pagina ${r.current_page || 0} di ${r.pages}</span>` : `<span class="d-cap">Pagine totali da aggiungere</span>`}</div></div></div>` };
       }
     },
+    // Tutti i libri in corso in un solo widget: copertina, avanzamento e +10 pagine per ognuno.
+    // In Personalizza si possono aggiungere anche quelli da leggere.
+    books: {
+      title: "I miei libri", icon: "book", sizes: ["mh", "mv", "lh", "lv"], go: "reading",
+      list(o) {
+        const all = o && o.which === "all";
+        const when = (x) => x.updated_at || x.created_at || "";
+        return Store.d.reading_items.filter((x) => x.kind === "book" && (x.status === "reading" || (all && x.status === "todo")))
+          .sort((a, b) => (a.status === "reading" ? 0 : 1) - (b.status === "reading" ? 0 : 1) || when(b).localeCompare(when(a)));
+      },
+      row(r) {
+        const p = r.pages ? U.clamp(Math.round(((r.current_page || 0) / r.pages) * 100), 0, 100) : null;
+        const url = r.cover ? Reading.coverSrc(r.cover) : "";
+        const cover = url ? `<div class="d-cover img"><img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer"><span>${esc(r.title)}</span></div>` : `<div class="d-cover"><span>${esc(r.title)}</span></div>`;
+        const info = p != null ? `${track(p, `${esc(r.title)}: ${p}%`)}<span class="d-cap tnum">${p}% · pag. ${r.current_page || 0} di ${r.pages}</span>`
+          : `<span class="d-cap">${r.status === "todo" ? "Da leggere" : `Pag. ${r.current_page || 0} · pagine totali da aggiungere`}</span>`;
+        return `<li class="d-bk">${cover}<div class="d-info"><b>${esc(r.title)}</b>${info}</div>
+          <button type="button" class="d-btn deep sm" data-act="book-plus" data-id="${r.id}" data-n="10" aria-label="Aggiungi 10 pagine a ${esc(r.title)}">+10</button></li>`;
+      },
+      render(sz, o) {
+        const l = this.list(o), reading = l.filter((x) => x.status === "reading").length;
+        if (!l.length) return { html: head("book", "I miei libri", "Nessun libro in corso") + `<div class="d-wb">${empty("Aggiungi i libri che stai leggendo: qui segni le pagine di tutti.", cta("Libro", "book-add"))}</div>` };
+        const sub = `${reading} in corso${l.length > reading ? ` · ${l.length - reading} da leggere` : ""}`;
+        return { html: head("book", "I miei libri", sub) + `<div class="d-wb"><ul class="d-books">${l.map((r) => this.row(r)).join("")}</ul></div>` };
+      }
+    },
     recall: {
       title: "Da ricordare", icon: "quote", sizes: ["mh", "lh"], go: "recall",
       render(sz) {
