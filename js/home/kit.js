@@ -24,6 +24,7 @@ const HomeKit = (() => {
     timerI: null,
     bound: false,
     drag: null,
+    sel: null,           // widget scelto in Modifica Home, da spostare toccando uno spazio vuoto
     roOpen: null,        // id del widget aperto nella lista «Riordina»
     focusIdx: null,
     focusFmt: false

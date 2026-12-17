@@ -3,14 +3,15 @@
 // (Store/Calc) e si ridisegna a ogni modifica. La disposizione si salva
 // nelle impostazioni (homeLayout: [{ id, type, size, opts }]), quindi è la stessa
 // su tutti i dispositivi; lo stesso widget può esserci più volte.
-// Modifica Home (con il mouse): trascina per spostare, × per togliere (con Annulla),
-// «Formato» e «Personalizza» sotto ogni widget, + per aggiungere;
-// da tastiera frecce e Canc sulla maniglia del widget.
-// Sugli schermi touch: lista «Riordina», si trascina solo dalla maniglia e il resto scorre.
+// Posizione libera: ogni widget ha la sua casella (pos: { "4": [colonna, riga], "2": [...] },
+// una per numero di colonne, computer e telefono) e gli spazi vuoti restano vuoti.
+// Modifica Home: col mouse trascina dove vuoi; col dito tocca un widget e poi uno spazio vuoto;
+// da tastiera frecce sulla maniglia. × per togliere (con Annulla), «Formato» e «Personalizza»
+// sotto ogni widget; toccando uno spazio vuoto aggiungi un widget proprio lì.
 // ============================================================
 // Gli strumenti comuni sono in js/home/kit.js, i widget in js/home/w-*.js.
 const Today = (() => {
-  const { ic, esc, reduceMotion, st, SIZE_NAMES, SIZE_ORDER, unseenNew, sizeIcon, touchUI, defaults, head,
+  const { ic, esc, reduceMotion, st, SIZE_NAMES, SIZE_ORDER, unseenNew, sizeIcon, touchUI, isPhone, defaults, head,
     empty, mmss, shapeHTML, calState, calTabs, calMinOff, calendar, focusOk, remainingSec, sectionOn, ORDER } = HomeKit;
   const W = HomeWidgets;
 
@@ -23,7 +24,11 @@ const Today = (() => {
     const e = Array.isArray(l) ? { id: l[0], type: l[0], size: l[1] } : l && typeof l === "object" ? { id: l.id || l.type, type: l.type, size: l.size, opts: l.opts } : null;
     if (!e || !W[e.type] || !W[e.type].sizes.includes(e.size) || typeof e.id !== "string") return null;
     const opts = e.opts && typeof e.opts === "object" ? { ...e.opts } : null;
-    return opts && Object.keys(opts).length ? { id: e.id, type: e.type, size: e.size, opts } : { id: e.id, type: e.type, size: e.size };
+    const out = opts && Object.keys(opts).length ? { id: e.id, type: e.type, size: e.size, opts } : { id: e.id, type: e.type, size: e.size };
+    const pos = {};
+    if (l && l.pos && typeof l.pos === "object") for (const k of ["2", "4"]) { const v = l.pos[k]; if (Array.isArray(v) && v.length === 2 && v.every((n) => Number.isInteger(n) && n >= 0 && n < 400)) pos[k] = [v[0], v[1]]; }
+    if (Object.keys(pos).length) out.pos = pos;
+    return out;
   }
   function sanitize(arr) {
     if (!Array.isArray(arr)) return null;
@@ -31,7 +36,7 @@ const Today = (() => {
     for (const l of arr) { const e = toEntry(l); if (e && !seen.has(e.id)) { seen.add(e.id); out.push(e); } }
     return out.length ? out : null;
   }
-  const clone = (l) => ({ ...l, ...(l.opts ? { opts: { ...l.opts } } : {}) });
+  const clone = (l) => ({ ...l, ...(l.opts ? { opts: { ...l.opts } } : {}), ...(l.pos ? { pos: Object.fromEntries(Object.entries(l.pos).map(([k, v]) => [k, [...v]])) } : {}) });
   const optsOf = (l) => ({ ...(l.opts || {}), id: l.id });
   function syncLayout() {
     const raw = Store.cfg().homeLayout;
@@ -52,7 +57,49 @@ const Today = (() => {
     };
     if (now) run(); else st.saveT = setTimeout(run, 700);
   }
-  function commit(focusIdx) { st.focusIdx = focusIdx; save(); App.render(); refreshReorder(); }
+  function commit(focusIdx) { st.focusIdx = focusIdx; save(); App.render(); }
+
+  // ---------- Griglia a posizione libera ----------
+  // Colonne come nel CSS (2 sul telefono, 4 altrove); ogni widget occupa SPAN[formato] caselle.
+  const colsNow = () => (isPhone() ? 2 : 4);
+  const spanOf = (l, cols = colsNow()) => { const [w, h] = SPAN[l.size] || [1, 1]; return [Math.min(w, cols), h]; };
+  const fits = (occ, x, y, w, h, cols) => {
+    if (x < 0 || y < 0 || x + w > cols) return false;
+    for (let r = y; r < y + h; r++) for (let c = x; c < x + w; c++) if (occ.has(`${c},${r}`)) return false;
+    return true;
+  };
+  const fill = (occ, x, y, w, h) => { for (let r = y; r < y + h; r++) for (let c = x; c < x + w; c++) occ.add(`${c},${r}`); };
+  const firstFree = (occ, w, h, cols, fromY = 0) => { for (let y = fromY; ; y++) for (let x = 0; x + w <= cols; x++) if (fits(occ, x, y, w, h, cols)) return [x, y]; };
+  // Posizione di ogni widget visibile. Chi ha già la sua casella la tiene; chi non ce l'ha
+  // (disposizioni di prima, telefono la prima volta, conflitti) va nel primo spazio libero, in ordine.
+  function placement(cols = colsNow()) {
+    const key = String(cols), occ = new Set(), at = new Map(), list = st.layout.filter((l) => sectionOn(l.type)), later = [];
+    for (const l of list) {
+      const p = l.pos && l.pos[key], [w, h] = spanOf(l, cols);
+      if (p && fits(occ, p[0], p[1], w, h, cols)) { fill(occ, p[0], p[1], w, h); at.set(l.id, [p[0], p[1]]); } else later.push(l);
+    }
+    for (const l of later) {
+      const [w, h] = spanOf(l, cols), p = firstFree(occ, w, h, cols);
+      fill(occ, p[0], p[1], w, h); at.set(l.id, p);
+      l.pos = { ...(l.pos || {}), [key]: p };
+    }
+    const rows = Math.max(0, ...list.map((l) => at.get(l.id)[1] + spanOf(l, cols)[1]));
+    return { at, occ, rows, cols };
+  }
+  // Sposta un widget in una casella; chi era lì scende nel primo spazio libero da quella riga in giù
+  function moveTo(l, x, y) {
+    const cols = colsNow(), key = String(cols), cur = placement(cols), [w, h] = spanOf(l, cols);
+    x = U.clamp(x, 0, cols - w); y = Math.max(0, y);
+    l.pos = { ...(l.pos || {}), [key]: [x, y] };
+    const occ = new Set();
+    fill(occ, x, y, w, h);
+    const others = st.layout.filter((o) => o !== l && sectionOn(o.type)).sort((a, b) => { const pa = cur.at.get(a.id), pb = cur.at.get(b.id); return pa[1] - pb[1] || pa[0] - pb[0]; });
+    const bumped = [];
+    for (const o of others) { const p = cur.at.get(o.id), [ow, oh] = spanOf(o, cols); if (fits(occ, p[0], p[1], ow, oh, cols)) fill(occ, p[0], p[1], ow, oh); else bumped.push(o); }
+    for (const o of bumped) { const [ow, oh] = spanOf(o, cols), p = firstFree(occ, ow, oh, cols, cur.at.get(o.id)[1]); fill(occ, p[0], p[1], ow, oh); o.pos = { ...(o.pos || {}), [key]: p }; }
+    return bumped.length;
+  }
+  const posText = (p) => `colonna ${p[0] + 1}, riga ${p[1] + 1}`;
 
   // ---------- Annunci per lettori di schermo ----------
   function live(msg) {
@@ -78,18 +125,19 @@ const Today = (() => {
   // Ogni widget ha un pulsante "maniglia" (.d-go) che copre la scheda: fuori dalla modifica apre
   // la sezione (Invio/Spazio), in modifica si sposta con le frecce. I pulsanti interni restano
   // fermate di tabulazione separate. Il clic sulla scheda è gestito dall'ascoltatore delegato.
-  function widgetHTML(l, idx) {
+  function widgetHTML(l, idx, pl) {
     if (!sectionOn(l.type)) return "";
+    const p = pl.at.get(l.id), [sw, sh] = spanOf(l, pl.cols), sel = st.editing && st.sel === l.id;
     const def = W[l.type], sz = l.size, r = inner(l), go = !!def.go;
     let handle = "", ctl = "";
     if (st.editing) {
-      handle = `<button type="button" class="d-go" aria-label="${def.title}, ${SIZE_NAMES[sz].toLowerCase()}, posizione ${idx + 1} di ${st.layout.length}. Frecce per spostare, Canc per rimuovere"></button>`;
+      handle = `<button type="button" class="d-go" aria-pressed="${sel}" aria-label="${def.title}, ${SIZE_NAMES[sz].toLowerCase()}, ${posText(p)}. Frecce per spostare, Canc per rimuovere"></button>`;
       ctl = `<button type="button" class="d-x" data-dash-remove aria-label="Rimuovi ${def.title}">${ic("x", 15, 2.6)}</button><div class="d-ectl">`
         + (def.sizes.length > 1 ? `<button type="button" class="d-ebtn" data-dash-fmt aria-haspopup="menu" aria-expanded="false" aria-label="Formato di ${def.title}: ${SIZE_NAMES[sz]}">Formato</button>` : "")
         + `<button type="button" class="d-ebtn" data-dash-custom aria-haspopup="dialog" aria-label="Personalizza ${def.title}">Personalizza</button></div>`;
     } else if (go) handle = `<button type="button" class="d-go" aria-label="${def.title}: apri la sezione"></button>`;
-    const jd = st.editing ? `style="--jd:-${((idx * 37) % 14) / 100}s"` : "";
-    return `<article class="d-w d-glass ${r.cls || ""} ${go ? "" : "nogo"}" data-idx="${idx}" data-id="${esc(l.id)}" data-size="${sz}" data-type="${l.type}" aria-label="${def.title}" ${jd}>${handle}${ctl}${r.html}</article>`;
+    const style = `grid-column:${p[0] + 1} / span ${sw};grid-row:${p[1] + 1} / span ${sh};${st.editing ? `--jd:-${((idx * 37) % 14) / 100}s` : ""}`;
+    return `<article class="d-w d-glass ${r.cls || ""} ${go ? "" : "nogo"} ${sel ? "d-sel" : ""}" data-idx="${idx}" data-id="${esc(l.id)}" data-size="${sz}" data-type="${l.type}" aria-label="${def.title}" style="${style}">${handle}${ctl}${r.html}</article>`;
   }
 
   function render(el) {
@@ -99,13 +147,19 @@ const Today = (() => {
     const open = document.getElementById("dash-fmt"), reopen = open && open._btn && open._btn.closest(".d-w").dataset.id;
     const refocus = open && open.contains(document.activeElement) ? document.activeElement.dataset.size : null;
     closeFmt(false);
-    const fresh = unseenNew().length;
+    const fresh = unseenNew().length, pl = placement();
+    if (st.sel && !st.layout.some((l) => l.id === st.sel)) st.sel = null;
+    // in modifica gli spazi vuoti si vedono (più due righe in fondo, per spostare più giù)
+    let slots = "";
+    if (st.editing) for (let y = 0; y < pl.rows + 2; y++) for (let x = 0; x < pl.cols; x++) if (!pl.occ.has(`${x},${y}`))
+      slots += `<button type="button" class="d-slot" data-slot="${x},${y}" style="grid-column:${x + 1};grid-row:${y + 1}" aria-label="Spazio vuoto, ${posText([x, y])}: ${st.sel ? "sposta qui il widget scelto" : "aggiungi un widget qui"}">${ic("plus", 18, 2.4)}</button>`;
     const tools = st.editing
       ? `<button class="d-btn glassy" type="button" data-dash-tool="reset">${ic("reset", 16)}Ripristina</button><button class="d-btn glassy" type="button" data-dash-tool="add">${ic("plus", 16)}Widget</button><button class="d-btn deep" type="button" data-dash-tool="done">Fine</button>`
       : `${fresh ? `<button class="d-btn orange-btn" type="button" data-dash-tool="add">${ic("star", 16)}${fresh} widget nuovi</button>` : ""}<button class="d-btn glassy" type="button" data-act="look-open">${ic("image", 16)}Aspetto</button><button class="d-btn deep" type="button" data-dash-tool="edit">${ic("edit", 16)}Modifica Home</button>`;
     el.innerHTML = `<div class="dash">
       <div class="d-bar"><h2>${st.editing ? "Modifica la Home" : "La tua giornata"}</h2><div class="d-tools">${tools}</div></div>
-      <section class="d-grid ${st.editing ? "editing" : ""}" aria-label="Widget della Home">${st.layout.map(widgetHTML).join("")}${st.editing ? `<button type="button" class="d-w d-adder" data-size="s" data-dash-tool="add"><span class="d-plus">${ic("plus", 22, 2.4)}</span>Aggiungi widget</button>` : ""}</section>
+      ${st.editing ? `<p class="d-hint">${st.sel ? `Ora tocca uno spazio vuoto per spostare <b>${esc(W[st.layout.find((l) => l.id === st.sel).type].title)}</b>, o toccalo di nuovo per lasciarlo dov'è.` : touchUI() ? "Tocca un widget, poi lo spazio dove vuoi metterlo. Gli spazi vuoti restano vuoti." : "Trascina i widget dove vuoi, anche lasciando spazi vuoti. Tocca uno spazio vuoto per aggiungere un widget lì."}</p>` : ""}
+      <section class="d-grid ${st.editing ? "editing" : ""} ${st.sel ? "picking" : ""}" aria-label="Widget della Home">${st.layout.map((l, i) => widgetHTML(l, i, pl)).join("")}${slots}</section>
     </div>`;
     if (st.focusIdx != null) {
       const w = el.querySelector(`.d-w[data-idx="${st.focusIdx}"]`);
@@ -144,11 +198,10 @@ const Today = (() => {
   }
 
   function setEditing(v) {
-    if (v && touchUI()) return openReorder();
     st.editing = v;
+    st.sel = null;
     App.render();
-    if (v) U.toast("Trascina per spostare · «Formato» e «Personalizza» sotto ogni widget");
-    else if (st.saveT) save(true);
+    if (!v && st.saveT) save(true);
   }
   function removeAt(i) {
     const [item] = st.layout.splice(i, 1);
@@ -193,6 +246,8 @@ const Today = (() => {
       const b = e.target.closest("[data-size]");
       if (!b) return;
       l.size = b.dataset.size;
+      const p = placement().at.get(l.id);
+      if (p) moveTo(l, p[0], p[1]);   // se ora è più grande, chi sta sotto si sposta
       st.focusFmt = true;
       closeFmt(false);
       commit(st.layout.indexOf(l));
@@ -288,7 +343,7 @@ const Today = (() => {
     const r = inner({ id: `preview-${k}`, type: k, size: sz });
     return `<div class="d-prev" aria-hidden="true" inert><div class="dash" style="width:${Math.round(w * f)}px;height:${Math.round(h * f)}px"><article class="d-w d-glass ${r.cls || ""}" data-size="${sz}" data-type="${k}" style="width:${w}px;height:${h}px;transform:scale(${f.toFixed(4)})">${r.html}</article></div></div>`;
   }
-  function openAdd(after) {
+  function openAdd(after, cell = null) {
     const used = new Set(st.layout.map((l) => l.type));
     const fresh = unseenNew();
     // prima i nuovi, poi quelli non ancora in Home; anche quelli già presenti si possono aggiungere di nuovo
@@ -305,116 +360,20 @@ const Today = (() => {
           const p = e.target.closest("[data-pick]");
           if (!p) return;
           const k = p.dataset.pick;
-          st.layout.push({ id: newId(k), type: k, size: addSize(k) });
+          const l = { id: newId(k), type: k, size: addSize(k) };
+          const pl = placement();
+          st.layout.push(l);
+          // nello spazio toccato, altrimenti in fondo (mai a tappare un buco lasciato apposta)
+          moveTo(l, cell ? cell[0] : 0, cell ? cell[1] : pl.rows);
           Sheet.close();
           commit(st.layout.length - 1);
-          U.toast(`${W[k].title} aggiunto in fondo`);
+          U.toast(`${W[k].title} aggiunto ${cell ? "nello spazio scelto" : "in fondo"}`);
         });
         // il focus va al titolo del foglio, non alla prima scheda (sembrerebbe già scelta)
         const h = root.querySelector(".sheet-head h2");
         if (h) { h.tabIndex = -1; setTimeout(() => h.focus(), 30); }
       }
     });
-  }
-  // ---------- Lista «Riordina» (schermi touch) ----------
-  // Si trascina solo dalla maniglia: il resto della riga scorre la lista e, toccata, apre
-  // Formato, Personalizza e Rimuovi. Con la tastiera la maniglia si sposta con le frecce.
-  // I widget di sezioni spente non si elencano ma tengono il loro posto nella disposizione.
-  const shown = () => st.layout.map((l, i) => ({ l, i })).filter((x) => sectionOn(x.l.type));
-  function reorderHTML() {
-    const rows = shown().map(({ l, i }) => {
-      const def = W[l.type], open = st.roOpen === l.id;
-      const panel = !open ? "" : `<div class="d-ropanel">${def.sizes.length > 1 ? `<div class="d-rosizes" role="group" aria-label="Formato">${sizesOf(def).map((s) => `<button type="button" aria-pressed="${s === l.size}" data-ro-size="${s}" aria-label="${SIZE_NAMES[s]}">${shape(s)}</button>`).join("")}</div>` : ""}<div class="d-roacts"><button type="button" class="btn ghost sm" data-ro-custom>Personalizza</button><button type="button" class="btn ghost sm danger" data-ro-remove>Rimuovi</button></div></div>`;
-      return `<li class="d-ro ${open ? "open" : ""}" data-i="${i}" data-id="${esc(l.id)}"><div class="d-romain"><button type="button" class="d-rorow" data-ro-toggle aria-expanded="${open}"><span class="d-ic">${ic(def.icon, 17)}</span><span class="d-rotx"><b>${def.title}</b><small>${SIZE_NAMES[l.size]}</small></span></button><button type="button" class="d-rogrip" aria-label="Sposta ${def.title}: trascina, o usa le frecce">${ic("grip", 20, 2.2)}</button></div>${panel}</li>`;
-    }).join("");
-    return `<div class="d-rolist"><p class="hint">Trascina dalla maniglia a destra. Tocca un widget per formato e opzioni.</p><ul>${rows}</ul><div class="btn-row"><button type="button" class="btn ghost" data-ro-add>${ic("plus", 16)} Aggiungi</button><button type="button" class="btn ghost" data-ro-reset>${ic("reset", 16)} Ripristina</button><button type="button" class="btn primary" data-sheet-close>Fine</button></div></div>`;
-  }
-  function refreshReorder() { if (document.querySelector(".d-rolist")) Sheet.setBody(reorderHTML()); }
-  const reopen = () => setTimeout(openReorder, 0);
-  function openReorder() {
-    Sheet.open({
-      title: "Riordina la Home",
-      body: reorderHTML(),
-      onClose: () => { if (st.saveT) save(true); },
-      onMount: (root) => {
-        root.addEventListener("click", (e) => {
-          const t = e.target.closest("button");
-          if (!t) return;
-          if (t.hasAttribute("data-ro-add")) return openAdd(reopen);
-          if (t.hasAttribute("data-ro-reset")) return resetLayout();
-          const li = t.closest(".d-ro");
-          if (!li) return;
-          const i = Number(li.dataset.i), l = st.layout[i];
-          if (t.hasAttribute("data-ro-toggle")) { st.roOpen = st.roOpen === l.id ? null : l.id; return refreshReorder(); }
-          if (t.dataset.roSize) { l.size = t.dataset.roSize; return commit(); }
-          if (t.hasAttribute("data-ro-custom")) return openCustom(i, reopen);
-          if (t.hasAttribute("data-ro-remove")) return removeAt(i);
-        });
-        root.addEventListener("pointerdown", (e) => { const g = e.target.closest(".d-rogrip"); if (g) gripDrag(g, e); });
-        root.addEventListener("keydown", (e) => {
-          const g = e.target.closest(".d-rogrip"), mv = { ArrowUp: -1, ArrowDown: 1 }[e.key];
-          if (!g || !mv) return;
-          e.preventDefault();
-          const list = shown(), k = list.findIndex((x) => x.i === Number(g.closest(".d-ro").dataset.i)), to = list[k + mv];
-          if (!to) return;
-          const id = list[k].l.id;
-          applyOrder(list.map((x) => x.l).map((l, n, a) => (n === k ? a[k + mv] : n === k + mv ? a[k] : l)));
-          const again = root.querySelector(`.d-ro[data-id="${CSS.escape(id)}"] .d-rogrip`);
-          if (again) again.focus();
-          live(`${W[list[k].l.type].title} in posizione ${k + mv + 1} di ${list.length}`);
-        });
-      }
-    });
-  }
-  // Nuovo ordine dei widget elencati, sugli stessi posti della disposizione
-  function applyOrder(order) {
-    const slots = shown().map((x) => x.i);
-    slots.forEach((slot, n) => { st.layout[slot] = order[n]; });
-    commit();
-  }
-  function gripDrag(grip, e) {
-    e.preventDefault();
-    const row = grip.closest(".d-ro"), list = row.parentElement, sc = row.closest(".sheet");
-    const startTop = row.getBoundingClientRect().top;
-    let y = e.clientY, raf = 0;
-    const dy = y - startTop;
-    grip.setPointerCapture(e.pointerId);
-    row.classList.add("dragging");
-    // sposto le righe vicine, non quella trascinata: toglierla dal suo posto perderebbe il dito
-    const swap = (other, before) => {
-      const a = other.getBoundingClientRect().top;
-      if (before) list.insertBefore(other, row); else row.after(other);
-      const b = other.getBoundingClientRect().top;
-      if (!reduceMotion()) other.animate([{ transform: `translateY(${a - b}px)` }, { transform: "none" }], { duration: 160, easing: "ease-out" });
-    };
-    const update = () => {
-      row.style.transform = "none";
-      const r = row.getBoundingClientRect(), next = row.nextElementSibling, prev = row.previousElementSibling, mid = y - dy + r.height / 2;
-      if (next) { const n = next.getBoundingClientRect(); if (mid > n.top + n.height / 2) swap(next, true); }
-      if (prev) { const p = prev.getBoundingClientRect(); if (mid < p.top + p.height / 2) swap(prev, false); }
-      row.style.transform = `translateY(${y - dy - row.getBoundingClientRect().top}px)`;
-    };
-    // vicino ai bordi la lista scorre da sola
-    const tick = () => {
-      const b = sc.getBoundingClientRect(), v = y < b.top + 70 ? -8 : y > b.bottom - 70 ? 8 : 0;
-      if (v) { const was = sc.scrollTop; sc.scrollTop += v; if (sc.scrollTop !== was) update(); }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    const move = (ev) => { y = ev.clientY; update(); };
-    const end = () => {
-      cancelAnimationFrame(raf);
-      grip.removeEventListener("pointermove", move);
-      grip.removeEventListener("pointerup", end);
-      grip.removeEventListener("pointercancel", end);
-      row.classList.remove("dragging");
-      row.style.transform = "";
-      const order = [...list.children].map((n) => st.layout[Number(n.dataset.i)]);
-      if (order.some((l, k) => l !== shown()[k].l)) applyOrder(order); else refreshReorder();
-    };
-    grip.addEventListener("pointermove", move);
-    grip.addEventListener("pointerup", end);
-    grip.addEventListener("pointercancel", end);
   }
   function goTo(i) {
     const l = st.layout[i];
@@ -474,9 +433,23 @@ const Today = (() => {
         if (k === "reset") return resetLayout();
         if (k === "add") return openAdd();
       }
+      if (t && t.dataset.slot && st.editing) {
+        const [x, y] = t.dataset.slot.split(",").map(Number), l = st.sel && st.layout.find((o) => o.id === st.sel);
+        if (!l) return openAdd(null, [x, y]);
+        moveTo(l, x, y);
+        st.sel = null;
+        commit(st.layout.indexOf(l));
+        return live(`${W[l.type].title} spostato in ${posText(placement().at.get(l.id))}`);
+      }
       const w = e.target.closest(".d-w[data-idx]");
       if (!w) return;
       const i = Number(w.dataset.idx);
+      if (st.editing && (!t || t.classList.contains("d-go")) && !e.target.closest("[data-act], a, input, select")) {
+        const id = st.layout[i].id;
+        st.sel = st.sel === id ? null : id;
+        st.focusIdx = i;
+        return App.render();
+      }
       if (t && !t.classList.contains("d-go")) {
         if (t.hasAttribute("data-dash-remove")) return removeAt(i);
         if (t.hasAttribute("data-dash-custom")) return openCustom(i);
@@ -497,14 +470,14 @@ const Today = (() => {
       const g = e.target.closest && e.target.closest(".view-today .dash .d-go");
       if (!g || !st.editing) return;
       const i = Number(g.closest(".d-w").dataset.idx);
-      const mv = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
+      const mv = { ArrowLeft: [-1, 0], ArrowUp: [0, -1], ArrowRight: [1, 0], ArrowDown: [0, 1] }[e.key];
       if (mv) {
         e.preventDefault();
-        const j = i + mv;
-        if (j < 0 || j >= st.layout.length) return;
-        [st.layout[i], st.layout[j]] = [st.layout[j], st.layout[i]];
-        commit(j);
-        live(`${W[st.layout[j].type].title} in posizione ${j + 1} di ${st.layout.length}`);
+        const l = st.layout[i], p = placement().at.get(l.id);
+        if (!p) return;
+        moveTo(l, p[0] + mv[0], p[1] + mv[1]);
+        commit(i);
+        live(`${W[l.type].title}: ${posText(placement().at.get(l.id))}`);
       }
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeAt(i); }
       if (e.key === "Escape") { e.preventDefault(); setEditing(false); }
@@ -517,60 +490,59 @@ const Today = (() => {
     }, true);
     window.addEventListener("resize", () => { const m = document.getElementById("dash-fmt"); if (m && m._btn.isConnected) placeMenu(m); });
 
-    // trascinamento col mouse (sugli schermi touch si riordina dalla lista «Riordina»)
+    // trascinamento col mouse: il widget segue il puntatore e una sagoma mostra dove andrà.
+    // Col dito si sceglie toccando (widget, poi spazio vuoto), così la pagina continua a scorrere.
     document.addEventListener("pointerdown", (e) => {
-      if (!inDash(e.target) || !st.editing) return;
+      if (!inDash(e.target) || !st.editing || e.pointerType !== "mouse" || e.button !== 0) return;
       const w = e.target.closest(".d-w[data-idx]");
-      if (!w || e.target.closest("button")) return;
+      if (!w || (e.target.closest("button") && !e.target.closest(".d-go"))) return;
       e.preventDefault();
       const r = w.getBoundingClientRect();
-      st.drag = { el: w, grid: w.parentElement, dx: e.clientX - r.left, dy: e.clientY - r.top, last: null };
-      w.classList.add("dragging");
-      moveDrag(e);
+      st.drag = { el: w, grid: w.parentElement, l: st.layout[Number(w.dataset.idx)], dx: e.clientX - r.left, dy: e.clientY - r.top, x0: e.clientX, y0: e.clientY, moved: false, cell: null, ghost: null };
     });
-    window.addEventListener("pointermove", (e) => {
-      if (st.drag) moveDrag(e);
-    });
+    window.addEventListener("pointermove", (e) => { if (st.drag) moveDrag(e); });
     window.addEventListener("pointerup", () => {
       const d = st.drag;
       if (!d) return;
       st.drag = null;
-      if (!d.el.isConnected) return App.render();
-      const nodes = [...d.grid.querySelectorAll(".d-w[data-idx]")];
-      const order = nodes.map((n) => st.layout[Number(n.dataset.idx)]);
-      const changed = order.some((l, k) => l !== st.layout[k]);
-      st.layout = order;
-      const ni = nodes.indexOf(d.el);
-      if (changed) { commit(ni); live(`${W[order[ni].type].title} in posizione ${ni + 1} di ${order.length}`); }
-      else App.render();
+      if (!d.moved) return;   // era un clic: lo gestisce l'ascoltatore dei clic (sceglie il widget)
+      st.skipClick = true;
+      setTimeout(() => { st.skipClick = false; }, 0);
+      if (d.ghost) d.ghost.remove();
+      if (!d.el.isConnected || !d.cell) return App.render();
+      const before = placement().at.get(d.l.id);
+      if (before && before[0] === d.cell[0] && before[1] === d.cell[1]) return App.render();
+      moveTo(d.l, d.cell[0], d.cell[1]);
+      st.sel = null;
+      commit(st.layout.indexOf(d.l));
+      live(`${W[d.l.type].title} spostato in ${posText(placement().at.get(d.l.id))}`);
     });
     window.addEventListener("pointercancel", () => { if (st.drag) { st.drag = null; App.render(); } });
   }
 
-  function place(el, e) {
-    el.style.transform = "none";
-    const r = el.getBoundingClientRect();
-    el.style.transform = `translate(${e.clientX - st.drag.dx - r.left}px, ${e.clientY - st.drag.dy - r.top}px) scale(1.03)`;
-  }
   function moveDrag(e) {
     const d = st.drag, el = d.el;
     if (!el.isConnected) return;
-    place(el, e);
-    const hit = document.elementFromPoint(e.clientX, e.clientY);
-    const t = hit && hit.closest && hit.closest(".d-w[data-idx]");
-    if (!t || t === el || t.parentElement !== d.grid) { d.last = null; return; }
-    if (t === d.last) return;
-    d.last = t;
-    const items = [...d.grid.querySelectorAll(".d-w[data-idx]")];
-    const before = new Map(items.map((n) => [n, n.getBoundingClientRect()]));
-    if (items.indexOf(el) < items.indexOf(t)) t.after(el); else t.before(el);
-    if (!reduceMotion()) for (const n of items) {
-      if (n === el) continue;
-      const a = before.get(n), b = n.getBoundingClientRect();
-      if (a.left === b.left && a.top === b.top) continue;
-      n.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(.2,.8,.2,1)" });
+    if (!d.moved) {
+      if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 6) return;
+      d.moved = true;
+      el.classList.add("dragging");
+      d.ghost = document.createElement("div");
+      d.ghost.className = "d-ghost";
+      d.grid.appendChild(d.ghost);
     }
-    place(el, e);
+    el.style.transform = "none";
+    const r = el.getBoundingClientRect();
+    el.style.transform = `translate(${e.clientX - d.dx - r.left}px, ${e.clientY - d.dy - r.top}px) scale(1.03)`;
+    // casella sotto l'angolo in alto a sinistra del widget trascinato
+    const g = d.grid.getBoundingClientRect(), cs = getComputedStyle(d.grid);
+    const gap = parseFloat(cs.columnGap) || 0, rowH = parseFloat(cs.gridAutoRows) || 176, cols = colsNow();
+    const colW = (g.width - gap * (cols - 1)) / cols, [w, h] = spanOf(d.l, cols);
+    const x = U.clamp(Math.round((e.clientX - d.dx - g.left) / (colW + gap)), 0, cols - w);
+    const y = Math.max(0, Math.round((e.clientY - d.dy - g.top) / (rowH + gap)));
+    d.cell = [x, y];
+    d.ghost.style.gridColumn = `${x + 1} / span ${w}`;
+    d.ghost.style.gridRow = `${y + 1} / span ${h}`;
   }
 
   return { render };

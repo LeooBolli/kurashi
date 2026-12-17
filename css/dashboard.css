@@ -291,7 +291,7 @@
 
 /* ---------- Modalità modifica ---------- */
 .dash .d-grid.editing { row-gap: max(var(--d-gap), 34px); }  /* spazio per Formato/Personalizza sotto le schede */
-.dash .d-grid.editing .d-w { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; animation: d-jig .14s ease-in-out infinite alternate; animation-delay: var(--jd, 0s); }
+.dash .d-grid.editing .d-w { cursor: grab; touch-action: manipulation; user-select: none; -webkit-user-select: none; animation: d-jig .14s ease-in-out infinite alternate; animation-delay: var(--jd, 0s); }
 .dash .d-grid.editing .d-w .d-wb, .dash .d-grid.editing .d-w .d-wh .d-right, .dash .d-grid.editing .d-w .d-circ, .dash .d-grid.editing .d-w .d-pillrow { pointer-events: none; }
 .dash .d-x { display: grid; position: absolute; top: -8px; left: -8px; z-index: 5; width: 36px; height: 36px; border-radius: 50%; background: var(--d-ink); color: var(--d-solid); place-items: center; box-shadow: 0 6px 14px -6px rgba(0, 0, 0, .5); }
 .dash .d-x::after { content: ""; position: absolute; inset: -4px; } /* bersaglio da 44px */
@@ -544,3 +544,11 @@
 .dash .d-w[data-size="mv"] .d-bk .d-cover { width: 30px; padding: 3px; font-size: 0; }
 .dash .d-w[data-size="mv"] .d-bk .d-info b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; }
 .dash .d-w[data-size="lh"] .d-books { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; align-content: start; }
+
+/* ---------- Posizione libera: spazi vuoti, widget scelto, sagoma di destinazione ---------- */
+.dash .d-hint { margin: -6px 0 14px; font-size: 13px; color: var(--d-ink2); }
+.dash .d-slot { display: grid; place-items: center; min-width: 0; min-height: 0; border-radius: var(--d-rw); border: 2px dashed color-mix(in srgb, var(--d-ink) 16%, transparent); background: transparent; color: color-mix(in srgb, var(--d-ink) 30%, transparent); cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.dash .d-slot:hover, .dash .d-slot:focus-visible { border-color: color-mix(in srgb, var(--d-ink) 40%, transparent); color: var(--d-ink2); }
+.dash .d-grid.picking .d-slot { border-color: color-mix(in srgb, var(--d-hot) 55%, transparent); color: var(--d-hot); background: color-mix(in srgb, var(--d-hot) 7%, transparent); }
+.dash .d-grid.editing .d-w.d-sel { animation: none; outline: 3px solid var(--d-hot); outline-offset: 4px; z-index: 5; }
+.dash .d-ghost { border-radius: var(--d-rw); border: 2px dashed var(--d-hot); background: color-mix(in srgb, var(--d-hot) 12%, transparent); pointer-events: none; z-index: 1; }
