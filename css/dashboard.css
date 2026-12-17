@@ -571,3 +571,11 @@
 .dash .d-wkcols .fut i { opacity: .35; }
 .dash .d-wkcols small { font-size: 10px; color: var(--d-ink3); font-weight: 600; }
 .dash-sheet .d-pick.off { opacity: .55; }
+
+/* ---------- Aggiungi un widget: gruppi per macroargomento ---------- */
+.dash-sheet .d-gnav { position: sticky; top: -1px; z-index: 2; display: flex; gap: 6px; overflow-x: auto; padding: 4px 0 10px; margin-bottom: 4px; background: var(--solid); scrollbar-width: none; }
+.dash-sheet .d-gnav .chip { flex: none; }
+.dash-sheet .d-group { scroll-margin-top: 56px; }
+.dash-sheet .d-group + .d-group { margin-top: 22px; }
+.dash-sheet .d-gh { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font: 600 16px var(--display, "Outfit", system-ui, sans-serif); }
+.dash-sheet .d-gh small { font: 600 12px var(--body, system-ui); color: var(--ink-3, #6B7079); }

@@ -347,6 +347,11 @@ const Today = (() => {
     const r = inner({ id: `preview-${k}`, type: k, size: sz });
     return `<div class="d-prev" aria-hidden="true" inert><div class="dash" style="width:${Math.round(w * f)}px;height:${Math.round(h * f)}px"><article class="d-w d-glass ${r.cls || ""}" data-size="${sz}" data-type="${k}" style="width:${w}px;height:${h}px;transform:scale(${f.toFixed(4)})">${r.html}</article></div></div>`;
   }
+  // Macroargomenti del foglio «Aggiungi un widget»: dalla sezione che il widget apre (go), con qualche eccezione
+  const GROUPS = [["studio", "Studio", "cap"], ["reading", "Lettura", "book"], ["habits", "Abitudini", "habit"], ["goals", "Obiettivi", "goal"],
+    ["body", "Benessere", "heart"], ["food", "Alimentazione", "bowl"], ["finance", "Finanze", "wallet"], ["day", "Giornata", "sun"]];
+  const GROUP_OF = { exam: "studio", focus: "studio", recall: "reading", insights: "day" };
+  const groupOf = (k) => { const g = GROUP_OF[k] || (typeof W[k].go === "string" ? GROUP_OF[W[k].go] || W[k].go : null); return GROUPS.some((x) => x[0] === g) ? g : "day"; };
   function openAdd(after, cell = null) {
     const used = new Set(st.layout.map((l) => l.type));
     const fresh = unseenNew();
@@ -354,13 +359,18 @@ const Today = (() => {
     const rank = (k) => (fresh.includes(k) ? 0 : used.has(k) ? 2 : 1);
     const keys = [...ORDER.filter((k) => W[k]), ...Object.keys(W).filter((k) => !ORDER.includes(k))];
     const all = keys.map((k) => [k, W[k]]).filter(([k]) => sectionOn(k)).sort((a, b) => rank(a[0]) - rank(b[0]));
+    // divisi per macroargomento, nell'ordine di GROUPS; dentro ogni gruppo prima i nuovi
+    const card = ([k, d]) => d.available && !d.available() ? `<div class="d-pick off"><div class="d-pickbtn" aria-disabled="true"><span class="d-ic">${ic(d.icon, 17)}</span><span class="d-pt"><b>${d.title}</b><small>${d.unavailable || "Non disponibile per ora"}</small></span></div></div>` : `<div class="d-pick">${preview(k)}<button class="d-pickbtn" type="button" data-pick="${k}"><span class="d-ic">${ic(d.icon, 17)}</span><span class="d-pt"><b>${d.title}${fresh.includes(k) ? ` <em class="d-new">Nuovo</em>` : ""}</b><small>${used.has(k) ? "Già nella Home · aggiungine un altro" : sizesOf(d).map((x) => SIZE_NAMES[x]).join(" · ")}</small></span></button></div>`;
+    const groups = GROUPS.map(([gk, label, icon]) => ({ k: gk, label, icon, items: all.filter(([k]) => groupOf(k) === gk) })).filter((g) => g.items.length);
     if (fresh.length) Store.setSettings({ seenWidgets: [...new Set([...(Store.cfg().seenWidgets || []), ...fresh])] });
     Sheet.open({
       title: "Aggiungi un widget",
       onClose: after,
-      body: `<div class="dash-sheet"><div class="d-picks">${all.map(([k, d]) => d.available && !d.available() ? `<div class="d-pick off"><div class="d-pickbtn" aria-disabled="true"><span class="d-ic">${ic(d.icon, 17)}</span><span class="d-pt"><b>${d.title}</b><small>${d.unavailable || "Non disponibile per ora"}</small></span></div></div>` : `<div class="d-pick">${preview(k)}<button class="d-pickbtn" type="button" data-pick="${k}"><span class="d-ic">${ic(d.icon, 17)}</span><span class="d-pt"><b>${d.title}${fresh.includes(k) ? ` <em class="d-new">Nuovo</em>` : ""}</b><small>${used.has(k) ? "Già nella Home · aggiungine un altro" : sizesOf(d).map((x) => SIZE_NAMES[x]).join(" · ")}</small></span></button></div>`).join("")}</div></div>`,
+      body: `<div class="dash-sheet">${groups.length > 1 ? `<nav class="d-gnav" aria-label="Macroargomenti">${groups.map((g) => `<button type="button" class="chip" data-gjump="${g.k}">${g.label}</button>`).join("")}</nav>` : ""}${groups.map((g) => `<section class="d-group" id="d-group-${g.k}"><h3 class="d-gh">${ic(g.icon, 16)}${g.label}<small>${g.items.length}</small></h3><div class="d-picks">${g.items.map(card).join("")}</div></section>`).join("")}</div>`,
       onMount: (root) => {
         root.addEventListener("click", (e) => {
+          const j = e.target.closest("[data-gjump]");
+          if (j) { const sec = root.querySelector(`#d-group-${j.dataset.gjump}`); if (sec) sec.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" }); return; }
           const p = e.target.closest("[data-pick]");
           if (!p) return;
           const k = p.dataset.pick;
